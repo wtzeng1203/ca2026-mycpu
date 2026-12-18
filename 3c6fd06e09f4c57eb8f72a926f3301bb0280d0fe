@@ -1,0 +1,37 @@
+{
+ "schema": 2,
+ "student": "Q36151320",
+ "email": "a0982121970@gmail.com",
+ "head": "3c6fd06e09f4c57eb8f72a926f3301bb0280d0fe",
+ "base": "2fa9cfd9968dbf0dc6e327660d382062180373a6",
+ "upstream": "2fa9cfd9968dbf0dc6e327660d382062180373a6",
+ "files": [
+  "1-single-cycle/src/main/scala/mycpu/singlecycle/CPU.scala",
+  "1-single-cycle/src/main/scala/mycpu/singlecycle/DataBus.scala",
+  "1-single-cycle/src/main/scala/mycpu/singlecycle/Execute.scala",
+  "1-single-cycle/src/main/scala/mycpu/singlecycle/InstructionDecode.scala",
+  "1-single-cycle/src/main/scala/mycpu/singlecycle/InstructionFetch.scala",
+  "1-single-cycle/src/main/scala/mycpu/singlecycle/MemoryAccess.scala",
+  "1-single-cycle/src/main/scala/mycpu/singlecycle/WriteBack.scala"
+ ],
+ "change_sha256": "b66fbbfc23dd0465a63e5ba72c195cd9595d62c641ccd9e40671228973614864",
+ "questions": [
+  {
+   "file": "1-single-cycle/src/main/scala/mycpu/singlecycle/CPU.scala",
+   "line": 201,
+   "exercise": "1.10",
+   "quote": "      r.mem.valid      := memory.io.access",
+   "prompt": "Why is it written this way and not in a similar way (another operator, width, condition or order)? What would go wrong with the other one?",
+   "answer": "memory.io.access excludes misaligned loads and stores, and it does\nnot depend on enable. If req.valid were used instead, an instruction\nthat really makes an access could be recorded as having no access\nwhile it waits for the device to answer."
+  },
+  {
+   "file": "1-single-cycle/src/main/scala/mycpu/singlecycle/Execute.scala",
+   "line": 69,
+   "exercise": "1.4",
+   "quote": "  val target = Mux(d.jalr, alu.io.out(31, 1) ## 0.U(1.W), alu.io.out) // JALR clears bit 0",
+   "prompt": "What does this line decide, and in which clock cycle does its value matter? Name a signal that reads it.",
+   "answer": "target is combinational logic: it computes the jump address in the\ncurrent cycle, and for jalr the lowest bit must be cleared to 0. The\nresult feeds redirect.bits and target_misaligned, and the PC is\nupdated only when the jump is legal and commit holds."
+  }
+ ],
+ "answered_at": "2026-12-18T10:41:57+0800"
+}
