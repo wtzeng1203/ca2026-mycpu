@@ -1,0 +1,33 @@
+{
+ "schema": 2,
+ "student": "Q36151320",
+ "email": "a0982121970@gmail.com",
+ "head": "6f9e4434e148b851cf0d5f7d120fdb9940102a4b",
+ "base": "51bcea5d4951321f75a0dffdc7eae33a8c296ab5",
+ "upstream": "2fa9cfd9968dbf0dc6e327660d382062180373a6",
+ "files": [
+  "3-csr-trap/src/main/scala/mycpu/csrtrap/CPU.scala",
+  "3-csr-trap/src/main/scala/mycpu/csrtrap/Clint.scala",
+  "3-csr-trap/src/main/scala/mycpu/csrtrap/CsrFile.scala"
+ ],
+ "change_sha256": "47892b07659d94378be656b4dff3473525b39d95925d3d9caa4c63e4fc179431",
+ "questions": [
+  {
+   "file": "3-csr-trap/src/main/scala/mycpu/csrtrap/CsrFile.scala",
+   "line": 284,
+   "exercise": "3.1",
+   "quote": "  io.csr.write   := io.csr.cmd.valid && writes && !io.csr.illegal && !trap_taken",
+   "prompt": "Give one input for which this line matters and the value it produces then. Which test or program of the task fails if the line is wrong, and how?",
+   "answer": "Reading minstret with csrr t0, minstret is actually a csrrs operation with rs1 = x0, so it should not write to the CSR. Therefore, io.csr.write should be 0.\nIf it becomes 1, the write replaces the normal counter increment, and the retire record shows an unexpected CSR write. CoSim would catch this mismatch with the golden model. This is also the bug tested by the csr-always-writes mutant."
+  },
+  {
+   "file": "3-csr-trap/src/main/scala/mycpu/csrtrap/CPU.scala",
+   "line": 331,
+   "exercise": "3.8",
+   "quote": "    exception.bits := PriorityMux(",
+   "prompt": "Why is it written this way and not in a similar way (another operator, width, condition or order)? What would go wrong with the other one?",
+   "answer": "Using PriorityMux lets us decide which exception to handle first when more than one condition is true.\nFor example, when a fetch fails, the instruction becomes zero, so both fetch_fault and illegal are true. The actual problem is the failed fetch, which is why fetch_fault comes first.\nIf illegal comes first, mcause would be 2 instead of 1, and mtval would be 0 instead of the PC. T3TrapSpec would fail because both values are incorrect."
+  }
+ ],
+ "answered_at": "2026-12-19T01:49:17+0800"
+}
