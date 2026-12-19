@@ -1,0 +1,33 @@
+{
+ "schema": 2,
+ "student": "Q36151320",
+ "email": "a0982121970@gmail.com",
+ "head": "d45e4d19394dddf057c6ba34e11072ebe853c21a",
+ "base": "5bf44c926b518ea9dbcac91a85e7479b87f84962",
+ "upstream": "2fa9cfd9968dbf0dc6e327660d382062180373a6",
+ "files": [
+  "software/programs/quiz-arith/routines.S",
+  "software/programs/quiz-nn/routines.S",
+  "software/programs/quiz-sine/routines.S"
+ ],
+ "change_sha256": "4c260a64406f9a5ab0d78c6b58d51d88b4acd1bc1eaf204236fbae8c793eac9e",
+ "questions": [
+  {
+   "file": "software/programs/quiz-nn/routines.S",
+   "line": 34,
+   "exercise": null,
+   "quote": "    slli    t1, a0, 7           # 128i",
+   "prompt": "Which registers does this instruction read and write here, and which rule of the calling convention must the routine keep around it?",
+   "answer": "This instruction reads a0 and writes 128 times i to t1. Since t1 is a caller-saved register, the routine can modify it without saving or restoring it. The original value in a0 is kept because the next instruction needs it to calculate 2i and store the result in t2."
+  },
+  {
+   "file": "software/programs/quiz-sine/routines.S",
+   "line": 21,
+   "exercise": null,
+   "quote": "    add     t2, t2, t1          # chain 1: u + 0x7FFF",
+   "prompt": "What is this instruction for in your routine, and what would one call cost (more or fewer cycles, and why) without it?",
+   "answer": "This instruction adds 0x8000 to t2 to form the rounding bias of 0x7FFF. The routine then adds the lowest kept bit from t0 to support rounding to the nearest value with ties to even. Removing this instruction would save one cycle on a single-cycle core, but the rounding result would be incorrect."
+  }
+ ],
+ "answered_at": "2026-12-20T00:41:37+0800"
+}
