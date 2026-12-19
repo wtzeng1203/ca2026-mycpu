@@ -132,7 +132,7 @@ class Axi4LiteMaster(holdsRequest: Boolean = false, mutant: Option[String] = Non
   val resp = Mux(is_write, io.axi.b.bits.resp, io.axi.r.bits.resp)
   io.core.resp.valid      := answered
   io.core.resp.bits.rdata := io.axi.r.bits.data
-  io.core.resp.bits.error := resp(1)
+  io.core.resp.bits.error := resp === Axi4Lite.Resp.SlvErr.U || resp === Axi4Lite.Resp.DecErr.U
 }
 
 /** The names that [[Axi4LiteMaster]] knows. */
