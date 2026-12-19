@@ -30,31 +30,32 @@ quiz_rank:                      # a0 = p * 1197 + o, p = a0, o = a1
     .globl quiz_slot
     .type quiz_slot, @function
 quiz_slot:                      # a0 = quiz_states + 130 * i, i = a0
-    lui     t0, %hi(quiz_states)
-    addi    t0, t0, %lo(quiz_states)  # t0 = &quiz_states
+    lui     t0, %hi(quiz_states)      # no inputs: start first
     slli    t1, a0, 7           # 128i
-    slli    a0, a0, 1           # 2i
-    add     a0, a0, t1          # 130i = 128i + 2i (mod 2^32)
-    add     a0, a0, t0          # base + 130i
+    slli    t2, a0, 1           # 2i (own register: a0 stays readable)
+    addi    t0, t0, %lo(quiz_states)  # base: 3 instructions after lui
+    add     t1, t1, t2          # 130i = 128i + 2i (mod 2^32)
+    add     a0, t1, t0          # base + 130i
     ret
     .size quiz_slot, .-quiz_slot
 
     .globl quiz_state_copy
     .type quiz_state_copy, @function
 quiz_state_copy:                # element dst = element src, dst = a0, src = a1 (even)
+    # src first: the loads need it; dst is only needed by the first store
     lui     a3, %hi(quiz_states)
+    slli    a4, a1, 7           # 128 * src
+    slli    a6, a1, 1           # 2 * src (own register: no wait on a1)
     addi    a3, a3, %lo(quiz_states)  # base
-    slli    a4, a0, 7
-    slli    a0, a0, 1
-    add     a0, a0, a4          # 130 * dst
-    slli    a4, a1, 7
-    slli    a1, a1, 1
-    add     a1, a1, a4          # 130 * src
-    add     a0, a0, a3          # dst address (4-byte aligned: dst is even)
+    add     a1, a6, a4          # 130 * src
+    slli    a5, a0, 7           # 128 * dst (fills the gap before a1 is ready)
+    slli    a7, a0, 1           # 2 * dst
     add     a1, a1, a3          # src address
+    add     a0, a7, a5          # 130 * dst
     # 32 words (offsets 0..124), 8 loads then 8 stores: no load-use stall
     lw      t0, 0(a1)
     lw      t1, 4(a1)
+    add     a0, a0, a3          # dst address, done among the loads
     lw      t2, 8(a1)
     lw      t3, 12(a1)
     lw      t4, 16(a1)
@@ -215,17 +216,17 @@ quiz_net:                       # a0 = the sine of u in Q4.12, u = a0, tables at
 quiz_dfs:                       # a0 = sum over m = n..0 of (x ^ m), n = a0, x = a1
     beqz    a0, 1f              # dfs(0, x) = x: no frame needed
     addi    sp, sp, -16         # one 16-byte frame per level
-    sw      ra, 8(sp)           # our jal overwrites ra
-    sw      a0, 4(sp)           # n and x are needed after the call:
-    sw      a1, 0(sp)           # keep them in the frame (0(sp): lowest word used)
-    addi    a0, a0, -1
-    jal     ra, quiz_dfs        # a0 = dfs(n - 1, x)
-    lw      t0, 4(sp)           # n
-    lw      t1, 0(sp)           # x
-    lw      ra, 8(sp)
-    xor     t0, t1, t0          # x ^ n
+    xor     t0, a1, a0          # x ^ n: the only value needed after the call
+    addi    a0, a0, -1          # n - 1 (a0 read by xor first)
+    sw      ra, 4(sp)           # our jal overwrites ra
+    sw      t0, 0(sp)           # 0(sp): the frame's lowest word must be written
+    jal     ra, quiz_dfs        # a0 = dfs(n - 1, x); a1 = x is never written
+    lw      t0, 0(sp)           # x ^ n
+    lw      ra, 4(sp)
+    addi    sp, sp, 16          # between the loads and their uses
     add     a0, a0, t0          # + dfs(n - 1, x), mod 2^32
-    addi    sp, sp, 16
+    ret
+1:  mv      a0, a1
     ret
 1:  mv      a0, a1
     ret

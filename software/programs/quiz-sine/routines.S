@@ -15,26 +15,27 @@
     .globl quiz_f32_to_bf16
     .type quiz_f32_to_bf16, @function
 quiz_f32_to_bf16:               # a0 = the BF16 pattern of the binary32 pattern a0 (no NaN)
+    lui     t1, 8               # 0x8000: no inputs, start first
+    addi    t2, a0, -1          # u - 1; with 0x8000 this makes u + 0x7FFF
     srli    t0, a0, 16
-    andi    t0, t0, 1           # lowest bit of the kept half (bit 16 of u)
-    li      t1, 0x7FFF          # too big for addi: li expands to lui + addi
-    add     a0, a0, t1
-    add     a0, a0, t0          # u + 0x7FFF + bit: a carry into the exponent is fine
-    srli    a0, a0, 16          # drop the low half; the top 16 bits become zero
+    add     t2, t2, t1          # chain 1: u + 0x7FFF
+    andi    t0, t0, 1           # chain 2: bit 16 of u (lowest kept bit)
+    add     t2, t2, t0          # u + 0x7FFF + bit: a carry into the exponent is fine
+    srli    a0, t2, 16          # drop the low half; the top 16 bits become zero
     ret
     .size quiz_f32_to_bf16, .-quiz_f32_to_bf16
 
     .globl quiz_fold
     .type quiz_fold, @function
 quiz_fold:                      # a0 = r (0 to Q), a1 = 1 when the sine of the angle a0 is negative
+    slli    t0, a0, 21          # bit 10 (p >= Q: mirror) to bit 31
     srli    a1, a0, 11
-    andi    a1, a1, 1           # neg = bit 11 (the half-turn bit); read before a0 changes
-    andi    a0, a0, 0x7FF       # p = angle mod 2Q (low 11 bits; negatives work too)
-    li      t0, 1024            # Q
-    bgeu    t0, a0, 1f          # p <= Q: r = p
-    li      t1, 2048            # 2Q: too big for addi, li expands to lui + addi
-    sub     a0, t1, a0          # p > Q: r = 2Q - p (mirror)
-1:  ret
+    srai    t0, t0, 31          # m = -1 to mirror, 0 to keep
+    andi    a1, a1, 1           # neg = bit 11 (the half-turn bit)
+    xor     a0, a0, t0
+    sub     a0, a0, t0          # angle or -angle: (x ^ m) - m
+    andi    a0, a0, 0x7FF       # mod 2Q: p, or 2Q - p = -p mod 2Q
+    ret
     .size quiz_fold, .-quiz_fold
 
     .globl quiz_mulq15
@@ -44,27 +45,26 @@ quiz_mulq15:                    # a0 = (a0 * a1) >> 15, unsigned, the product be
     mv      t0, a0
     mv      a0, a1
     mv      a1, t0
-1:  li      a2, 0               # p
-    beqz    a1, 4f              # y == 0: p = 0
-2:  andi    t0, a1, 1           # bit 0
-    beqz    t0, 3f
-    add     a2, a2, a0
-3:  andi    t0, a1, 2           # bit 1 (a1 shifts once per round)
-    slli    a0, a0, 1
-    beqz    t0, 5f
-    add     a2, a2, a0
-5:  andi    t0, a1, 4           # bit 2
-    slli    a0, a0, 1
-    beqz    t0, 6f
-    add     a2, a2, a0
-6:  andi    t0, a1, 8           # bit 3
-    slli    a0, a0, 1
-    beqz    t0, 7f
-    add     a2, a2, a0
-7:  slli    a0, a0, 1
-    srli    a1, a1, 4           # 4 bits per round
+1:  li      a2, 0               # p (no a1 == 0 check: the loop handles it)
+2:  andi    t0, a1, 1           # test all 4 bits first: each beqz is
+    andi    t2, a1, 2           # 4 instructions after its andi (no Stall wait)
+    andi    t3, a1, 4
+    andi    t4, a1, 8
+    srli    a1, a1, 4           # next 4 bits, far from the bnez below
+    beqz    t0, 10f
+    add     a2, a2, a0          # bit 0: + a
+10: beqz    t2, 11f
+    slli    t1, a0, 1           # shift only when the bit is 1
+    add     a2, a2, t1          # bit 1: + 2a
+11: beqz    t3, 12f
+    slli    t1, a0, 2
+    add     a2, a2, t1          # bit 2: + 4a
+12: beqz    t4, 13f
+    slli    t1, a0, 3
+    add     a2, a2, t1          # bit 3: + 8a
+13: slli    a0, a0, 4           # next weight
     bnez    a1, 2b
-4:  srli    a0, a2, 15          # floor(p / 2^15)
+    srli    a0, a2, 15          # floor(p / 2^15)
     ret
     .size quiz_mulq15, .-quiz_mulq15
 
