@@ -1,0 +1,35 @@
+{
+ "schema": 2,
+ "student": "Q36151320",
+ "email": "a0982121970@gmail.com",
+ "head": "5bf44c926b518ea9dbcac91a85e7479b87f84962",
+ "base": "b5a9e1d956164f872b006b5f9c4c3e62e80fb1c5",
+ "upstream": "2fa9cfd9968dbf0dc6e327660d382062180373a6",
+ "files": [
+  "5-soc/src/main/scala/mycpu/soc/Axi4LiteChecker.scala",
+  "5-soc/src/main/scala/mycpu/soc/Axi4LiteMaster.scala",
+  "5-soc/src/main/scala/mycpu/soc/Axi4LiteSlave.scala",
+  "5-soc/src/main/scala/mycpu/soc/Axi4LiteXbar.scala",
+  "5-soc/src/main/scala/mycpu/soc/Vga.scala"
+ ],
+ "change_sha256": "00aa534bde63660d624393061ed03069c720d98af1837f6e5d32a594b3bd3699",
+ "questions": [
+  {
+   "file": "5-soc/src/main/scala/mycpu/soc/Vga.scala",
+   "line": 207,
+   "exercise": "5.7",
+   "quote": "    pixel_lane := h(4, 2)",
+   "prompt": "Why is it written this way and not in a similar way (another operator, width, condition or order)? What would go wrong with the other one?",
+   "answer": "pixel_lane selects one of the eight pixels in pixel_word.\nBits 9 to 5 of h select the word, while bits 4 to 2 select the pixel.\nThe lowest two bits are ignored to display each pixel four times horizontally.\nUsing h(2, 0) instead would change pixel_lane at every screen pixel, causing pixel_index to repeat the same eight pixels four times instead of scaling them correctly. The check-vga test would catch this error."
+  },
+  {
+   "file": "5-soc/src/main/scala/mycpu/soc/Axi4LiteXbar.scala",
+   "line": 222,
+   "exercise": "5.2",
+   "quote": "  when(w_free) {",
+   "prompt": "What does this line decide, and in which clock cycle does its value matter? Name a signal that reads it.",
+   "answer": "when(w_free) updates w_held and w_owner only when the slave is free or the B transfer completes. Otherwise, both registers keep their values to prevent another master from interrupting the write.\nThe new values take effect in the next clock cycle. If no new AWVALID appears when B completes, w_held becomes 0. The io.low.b.valid signal uses w_owner to determine where the response goes."
+  }
+ ],
+ "answered_at": "2026-12-19T15:57:44+0800"
+}
