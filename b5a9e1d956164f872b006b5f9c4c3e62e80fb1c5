@@ -1,0 +1,35 @@
+{
+ "schema": 2,
+ "student": "Q36151320",
+ "email": "a0982121970@gmail.com",
+ "head": "b5a9e1d956164f872b006b5f9c4c3e62e80fb1c5",
+ "base": "6f9e4434e148b851cf0d5f7d120fdb9940102a4b",
+ "upstream": "2fa9cfd9968dbf0dc6e327660d382062180373a6",
+ "files": [
+  "4-pipeline/src/main/scala/mycpu/pipeline/CPU.scala",
+  "4-pipeline/src/main/scala/mycpu/pipeline/Fetch.scala",
+  "4-pipeline/src/main/scala/mycpu/pipeline/Hazard.scala",
+  "4-pipeline/src/main/scala/mycpu/pipeline/Stage.scala",
+  "software/programs/quiz-enc/routines.S"
+ ],
+ "change_sha256": "1a14e3e769bc31670b388867f505b8b3fc424cd10b8a2f932462f20828829290",
+ "questions": [
+  {
+   "file": "4-pipeline/src/main/scala/mycpu/pipeline/CPU.scala",
+   "line": 394,
+   "exercise": "4.6",
+   "quote": "  when(mem_decides) {",
+   "prompt": "What does this line decide, and in which clock cycle does its value matter? Name a signal that reads it.",
+   "answer": "Marking the instruction in MEM as waiting once it presents a memory access or starts waiting for WFI, and saving mip in mem_mip when it first makes this decision.\nThe updated register values take effect in the next cycle. \nSince an issued request cannot be taken back, take_interrupt uses mem_waiting to block interrupts until the instruction finishes.\nBecause mem_decides depends on take_interrupt, using a register also avoids a combinational loop.\nDuring the wait, record.mip uses the saved mem_mip"
+  },
+  {
+   "file": "software/programs/quiz-enc/routines.S",
+   "line": 76,
+   "exercise": null,
+   "quote": "    slli    t0, t0, 11          # off[19:12] -> w[19:12], where it already is in off",
+   "prompt": "What is this instruction for in your routine, and what would one call cost (more or fewer cycles, and why) without it?",
+   "answer": "This instruction moves the offset bits in t0 from bits 8:1 to bits 19:12. After the shift, the or instruction combines these bits into a0, which holds the final instruction word returned by quiz_mk_j.\nRemoving this instruction would save one cycle on the single-cycle core, but the encoding would be wrong. Using lui and and to extract the same bits directly from a1 would still require two instructions, so the cycle count would stay the same."
+  }
+ ],
+ "answered_at": "2026-12-19T13:02:15+0800"
+}
