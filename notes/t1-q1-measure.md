@@ -13,7 +13,7 @@ Prediction: notes/t1-q1.md, pushed before this run
     grep -c 'mem=w:10000000' q1.log   # TXDATA writes: 232
     grep -c 'mem=r:10000008' q1.log   # STATUS reads: 326
 
-（貼 harness 最後一行，原樣複製）
+    cycles=37066 instret=37066
 
 ## Result
 
@@ -37,8 +37,35 @@ not as cycles without a record.
 
 ## Where the 3442 extra instructions come from
 
-（貼兩段 objdump，附位址：SimCtrl 的 platform_putchar；UART 的
-platform_putchar + uart_putc）
+SimCtrl console:
+
+    80001ae0 <platform_putchar>:
+    80001ae0:  lui     a5,0x10001
+    80001ae4:  zext.b  a0,a0
+    80001ae8:  sw      a0,4(a5)
+    80001aec:  ret
+
+UART console:
+
+    80001ae0 <platform_putchar>:
+    80001ae0:  zext.b  a0,a0
+    80001ae4:  j       80001328 <uart_putc>
+
+    80001328 <uart_putc>:
+    80001328:  lui     a1,0x80002
+    8000132c:  lw      a4,496(a1)
+    80001330:  lui     a2,0x10000
+    80001334:  addi    a2,a2,8
+    80001338:  lui     a6,0x10000
+    8000133c:  lw      a5,0(a2)
+    80001340:  andi    a3,a5,4
+    80001344:  or      a4,a4,a3
+    80001348:  or      a5,a5,a4
+    8000134c:  andi    a5,a5,1
+    80001350:  sw      a4,496(a1)
+    80001354:  beqz    a5,8000133c <uart_putc+0x14>
+    80001358:  sw      a0,0(a6)
+    8000135c:  ret
 
 | Path | Instructions per character |
 |---|---:|
