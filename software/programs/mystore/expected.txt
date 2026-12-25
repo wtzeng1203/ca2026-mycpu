@@ -1,0 +1,4 @@
+....................................................................................................
+device: the partition is exact, 0 traps
+
+ram: the partition is exact, 0 traps

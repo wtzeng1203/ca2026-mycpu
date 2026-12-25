@@ -48,3 +48,4 @@ myperf     privileged T3
 myirq      privileged T3
 myhazard   user     T4
 mycsr      privileged T4
+mystore    privileged T5
