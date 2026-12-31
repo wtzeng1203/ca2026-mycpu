@@ -1,0 +1,37 @@
+{
+ "schema": 2,
+ "student": "Q36151320",
+ "email": "a0982121970@gmail.com",
+ "head": "315d1b2bb02df0d2116f394408ed5f15e6e37929",
+ "base": "d45e4d19394dddf057c6ba34e11072ebe853c21a",
+ "upstream": "2fa9cfd9968dbf0dc6e327660d382062180373a6",
+ "files": [
+  "1-single-cycle/src/main/scala/mycpu/singlecycle/Execute.scala",
+  "2-rv32im/src/main/scala/mycpu/rv32im/Execute.scala",
+  "3-csr-trap/src/main/scala/mycpu/csrtrap/CsrFile.scala",
+  "4-pipeline/src/main/scala/mycpu/pipeline/CPU.scala",
+  "4-pipeline/src/main/scala/mycpu/pipeline/PipelineConfig.scala",
+  "4-pipeline/src/main/scala/mycpu/pipeline/Top.scala",
+  "5-soc/src/main/scala/mycpu/soc/Soc.scala"
+ ],
+ "change_sha256": "bd47bb1303ec0b1cdcbe50b1c32bc52e52089da6ef796141758c24b1661ffe60",
+ "questions": [
+  {
+   "file": "4-pipeline/src/main/scala/mycpu/pipeline/CPU.scala",
+   "line": 159,
+   "exercise": null,
+   "quote": "  val csr        = Module(csrFile(config.cext.c))",
+   "prompt": "Why is it written this way and not in a similar way (another operator, width, condition or order)? What would go wrong with the other one?",
+   "answer": "Passing config.cext.c lets the CSR module know whether compressed instructions are enabled. Using false instead may cause incorrect mepc alignment and make mret return to the wrong address."
+  },
+  {
+   "file": "3-csr-trap/src/main/scala/mycpu/csrtrap/CsrFile.scala",
+   "line": 231,
+   "exercise": null,
+   "quote": "    Address.Misa          -> (if (ialign16) misaC else misa).U(32.W),",
+   "prompt": "Give one input for which this line matters and the value it produces then. Which test or program of the task fails if the line is wrong, and how?",
+   "answer": "Reading misa with ialign16 set to false returns 0x40001100. If misaC is always returned instead, CsrSpec would fail because it expects 0x40001100, not 0x40001104."
+  }
+ ],
+ "answered_at": "2026-12-31T15:35:35+0800"
+}
