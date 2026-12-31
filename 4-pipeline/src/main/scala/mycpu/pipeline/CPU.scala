@@ -124,7 +124,8 @@ class ExMem extends Bundle {
   * @param config
   *   the variant, the divider's latency, the fetch unit's depth and the mutant ([[PipelineConfig]])
   * @param csrFile
-  *   makes T3's CSR file: the student's own, unless a negative test passes one with a bug
+  *   makes T3's CSR file, given whether the core has the C extension: the student's own, unless a
+  *   negative test passes one with a bug
   * @param flushUnit
   *   makes the bootcamp's `PipelineFlush`: the student's own, unless a negative test passes one
   *   with a bug
@@ -132,7 +133,7 @@ class ExMem extends Bundle {
 class CPU(
     resetPc: Long = MemMap.ramBase,
     config: PipelineConfig = PipelineConfig(),
-    csrFile: () => CsrFile = () => new CsrFile(),
+    csrFile: Boolean => CsrFile = c => new CsrFile(ialign16 = c),
     flushUnit: () => riscv.PipelineFlush = () => new riscv.PipelineFlush
 ) extends Module {
   val io = IO(new Bundle {
@@ -152,10 +153,10 @@ class CPU(
   val regs       = Module(new riscv.RegFile)
   val hazard     = Module(new HazardUnit(variant))
   val flush      = Module(flushUnit())
-  val execute    = Module(new Execute(config.divLatency, config.executeMutant))
+  val execute    = Module(new Execute(config.divLatency, config.executeMutant, config.cext.c))
   val memory     = Module(new MemoryAccess)
   val write_back = Module(new WriteBack)
-  val csr        = Module(csrFile())
+  val csr        = Module(csrFile(config.cext.c))
   val classifier = Module(new HpmClassifier)
 
   fetch.io.imem <> io.imem
@@ -184,6 +185,10 @@ class CPU(
     f.io.memWb    := wb_fwd
     f.io.value
   }
+
+  /** The address after the instruction at `pc` (every instruction has 4 bytes as yet). */
+  def after(pc: UInt): UInt = pc + 4.U
+
   val no_result = Wire(Valid(new riscv.Result))
   no_result := 0.U.asTypeOf(no_result)
 
@@ -222,7 +227,7 @@ class CPU(
   val id_branch     = Wire(Valid(UInt(32.W))) // the branch or jump in ID is taken, to `bits`
   val id_misaligned = Wire(Bool())            // its target is misaligned
   if (early) {
-    val unit = Module(new mycpu.singlecycle.Execute())
+    val unit = Module(new mycpu.singlecycle.Execute(ialign16 = config.cext.c))
     unit.io.pc       := head.bits.pc
     unit.io.decoded  := d
     unit.io.rs1_data := id_rs1
@@ -315,7 +320,7 @@ class CPU(
   exm.sys         := e.sys
   exm.serializing := e.serializing
   exm.fault       := e.fault
-  exm.result      := Mux(e.d.rd_source === RdSource.Link, e.pc + 4.U, Mux(div_held, div_value, execute.io.result))
+  exm.result      := Mux(e.d.rd_source === RdSource.Link, after(e.pc), Mux(div_held, div_value, execute.io.result))
   exm.addr        := execute.io.alu_result
   exm.store_data  := ex_rs2
   exm.rs1_data    := ex_rs1
@@ -349,7 +354,7 @@ class CPU(
   cmd.bits.rs1      := mm.d.rs1
   cmd.bits.rs1_data := mm.rs1_data
 
-  val mem_pc4 = mm.pc + 4.U
+  val mem_pc4 = after(mm.pc)
   // where MEM's instruction goes on, if it does not trap
   val mem_next_pc = Mux(mm.taken, mm.target, mem_pc4)
 

@@ -105,7 +105,7 @@ vga_elf        = $(1)/sw/mycpu/$(VGA_ARCH)/$(2).elf
 
 # vga_sw <build dir> <programs and options>: build programs, showing the end of the log on a failure
 vga_sw = mkdir -p $(1) && $(MAKE) --no-print-directory -C $(SIM_ROOT)/software PLATFORM=mycpu ARCH=$(VGA_ARCH) \
-    BUILD=$(1) $(2) > $(1)/build.log 2>&1 || { tail -n 20 $(1)/build.log >&2; exit 1; }
+    OPT=O2 BUILD=$(1) $(2) > $(1)/build.log 2>&1 || { tail -n 20 $(1)/build.log >&2; exit 1; }
 
 .PHONY: vga-software vga-software-mutant vga-software-window
 vga-software:

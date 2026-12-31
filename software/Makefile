@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Bare-metal programs and benchmarks for MyCPU.
 #
-#   make [all|<program>] [PLATFORM=mycpu|rv32emu] [ARCH=rv32i|rv32i_zicsr|...]
+#   make [all|<program>] [PLATFORM=mycpu|rv32emu] [ARCH=rv32i|rv32i_zicsr|...] [OPT=O2|...]
 #   make check-rv32emu    build for rv32emu, run every `user` program and compare
 #   make check-no-m       no M instruction in any no-M ELF; the M fixture has them
 #   make check-identical  the two platforms' ELFs differ only in the platform slot
@@ -11,7 +11,8 @@
 #   make clean
 #
 # Output: $(BUILD)/sw/<platform>/<arch>/<program>.{elf,dis,map}, where BUILD
-# defaults to the repository's build directory.
+# defaults to the repository's build directory. OPT (opt.mk) is the compiler
+# setting; another one than O2 builds into <arch>-<opt>/.
 #
 # Options: LOOPS=<n> (Dhrystone), ITERATIONS=<n> (DureMark), CONSOLE_UART=1
 # (mycpu console through the UART instead of SimCtrl), and the QR_* and VGA
@@ -61,6 +62,7 @@ PYTHON         ?= python3
 # The student's configuration (EX-08): register maps and event IDs as -D flags (both platforms,
 # so that the code VER-06 measures stays the same on both; rv32emu touches neither device).
 include ../sim/student.mk
+include opt.mk
 
 CC      := $(CROSS)gcc
 OBJDUMP := $(CROSS)objdump
@@ -87,12 +89,12 @@ endif
 
 HAS_ZICSR := $(if $(or $(findstring _zicsr,$(ARCH)),$(filter rv32g%,$(ARCH))),y)
 
-OUT := $(BUILD)/sw/$(PLATFORM)/$(ARCH)
+OUT := $(BUILD)/sw/$(PLATFORM)/$(SW_TAG)
 OBJ := $(OUT)/obj
 
 # The same flags for both platforms: only the platform object differs. -MD
 # (not -MMD) also tracks the runtime headers, which are -isystem headers.
-CFLAGS := -march=$(ARCH) -mabi=ilp32 -O2 -ffreestanding -nostdlib -nostdinc \
+CFLAGS := -march=$(ARCH) -mabi=ilp32 $(OPT_CFLAGS) -ffreestanding -nostdlib -nostdinc \
           -isystem runtime/include -static -std=gnu11 -Wall -MD -MP -DMYCPU $(STUDENT_CFLAGS) \
           $(if $(QUIZ_SEED_SALT),-DQUIZ_SEED_SALT=$(QUIZ_SEED_SALT)u)
 # The one exception: a MyCPU without Zicsr (T1, T2) reads the counters from
@@ -287,20 +289,20 @@ $(OBJ)/runtime/%.o: runtime/%.c $(OBJ)/runtime/flags
 
 # build_both <archs>: build every program for both platforms and each ARCH.
 build_both = for a in $(1); do for p in mycpu rv32emu; do \
-	$(MAKE) PLATFORM=$$p ARCH=$$a all || exit 1; done; done
+	$(MAKE) PLATFORM=$$p ARCH=$$a OPT=O2 all || exit 1; done; done
 
 # VER-07 on rv32emu: run every program whose MANIFEST class is `user`.
 # TASK=T<n> restricts the run to programs whose first task is at most n.
 check-rv32emu:
 	$(MAKE) PLATFORM=rv32emu ARCH=$(ARCH) all
-	scripts/check-rv32emu.sh $(RV32EMU) $(BUILD)/sw/rv32emu/$(ARCH) $(TASK)
+	scripts/check-rv32emu.sh $(RV32EMU) $(BUILD)/sw/rv32emu/$(SW_TAG) $(TASK)
 
 # INF-07: no M instruction in any no-M ELF (libgcc included), and the M
 # fixture (muldiv) built for rv32im contains them, so the M build is used.
 NO_M_ARCHS := rv32i rv32i_zicsr
 check-no-m:
 	$(call build_both,$(NO_M_ARCHS))
-	$(MAKE) PLATFORM=mycpu ARCH=rv32im muldiv
+	$(MAKE) PLATFORM=mycpu ARCH=rv32im OPT=O2 muldiv
 	scripts/check-no-m.sh $(OBJDUMP) $(BUILD)/sw $(words $(PROGRAMS)) $(NO_M_ARCHS)
 
 # VER-06: with Zicsr, everything outside the platform slot (code, data and
@@ -317,7 +319,7 @@ check-qr:
 # BEN-02: the checksum on rv32emu equals a host build's for the same ITERATIONS.
 check-duremark:
 	$(MAKE) PLATFORM=rv32emu ARCH=$(ARCH) duremark
-	scripts/check-duremark.sh $(HOSTCC) $(RV32EMU) $(BUILD)/sw/rv32emu/$(ARCH)/duremark.elf
+	scripts/check-duremark.sh $(HOSTCC) $(RV32EMU) $(BUILD)/sw/rv32emu/$(SW_TAG)/duremark.elf
 
 clean:
 	rm -rf $(BUILD)/sw

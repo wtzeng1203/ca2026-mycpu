@@ -4,6 +4,7 @@
 
 package mycpu.pipeline
 
+import mycpu.common.Cext
 import mycpu.rv32im.Divider
 
 /** How the pipeline handles data and control hazards (the variants table of README.md). Every
@@ -92,12 +93,15 @@ object WaitSpec {
   * @param mutant
   *   a bug to inject for negative tests (VER-04), one of [[PipelineConfig.mutants]]; `None` in every
   *   real build
+  * @param cext
+  *   the compressed extensions ([[mycpu.common.Cext]])
   */
 case class PipelineConfig(
     variant: Variant = Variant.Forward,
     divLatency: Int = Divider.DIV_LATENCY,
     fetchDepth: Int = 4,
-    mutant: Option[String] = None
+    mutant: Option[String] = None,
+    cext: Cext = Cext.Off
 ) {
   require(Divider.latencies.contains(divLatency), s"divider latency $divLatency")
   require(fetchDepth >= 1 && fetchDepth <= 16, s"fetch depth $fetchDepth: 1 to 16")

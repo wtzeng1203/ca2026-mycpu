@@ -5,7 +5,7 @@
 package mycpu.pipeline
 
 import chisel3._
-import mycpu.common.{MemMap, ObsGroups, SimCtrl, SimTop, TopGen, Uart}
+import mycpu.common.{Cext, MemMap, ObsGroups, SimCtrl, SimTop, TopGen, Uart}
 import mycpu.csrtrap.{Clint, CsrFile}
 import mycpu.rv32im.Divider
 import mycpu.singlecycle.{DataBus, Probes}
@@ -37,7 +37,7 @@ class Top(
     val tickDivisor: Int = Top.defaultTickDivisor,
     val iWait: WaitSpec = WaitSpec.none,
     val dWait: WaitSpec = WaitSpec.none,
-    csrFile: () => CsrFile = () => new CsrFile(),
+    csrFile: Boolean => CsrFile = c => new CsrFile(ialign16 = c),
     flushUnit: () => riscv.PipelineFlush = () => new riscv.PipelineFlush,
     val obs: Boolean = true
 ) extends SimTop {
@@ -120,8 +120,8 @@ object Top {
   * of the T4 system (`SimTop.sv` and `sim_config.h`) into `<dir>`. The parameters are those of
   * [[Top]]: `uartDivider=<n>`, `ramBytes=<n>`, `variant=<Stall|Forward|EarlyBranch>`,
   * `divLatency=<34|66>`, `fetchDepth=<n>`, `tickDivisor=<n>`, `iWait=<w>` and `dWait=<w>` (wait
-  * states: `<n>` or `rand<max>:<seed>`), `obs=<0|1>` (the probes, on by default), and
-  * `mutant=<name>` (VER-04: a model with a bug in the
+  * states: `<n>` or `rand<max>:<seed>`), `obs=<0|1>` (the probes, on by default),
+  * `cext=<none|c|zcb|zcmp>` (the compressed extensions), and `mutant=<name>` (VER-04: a model with a bug in the
   * core, `PipelineConfig.mutants`). The mutants of the CSR file and of the flush unit are test
   * code; `pipeline/Test/runMain mycpu.pipeline.MutantEmit` takes them too.
   */
@@ -139,6 +139,7 @@ object Emit {
       "iWait",
       "dWait",
       "mutant",
+      "cext",
       "obs"
     )
 
@@ -156,7 +157,8 @@ object Emit {
     params.get("variant").map(Variant(_)).getOrElse(Variant.Forward),
     params.get("divLatency").map(_.toInt).getOrElse(Divider.DIV_LATENCY),
     params.get("fetchDepth").map(_.toInt).getOrElse(PipelineConfig().fetchDepth),
-    params.get("mutant")
+    params.get("mutant"),
+    params.get("cext").map(Cext(_)).getOrElse(Cext.Off)
   )
 
   /** The system that `params` describes, with the CSR file of `csrFile` and the flush unit of
@@ -164,7 +166,7 @@ object Emit {
     */
   def top(
       params: Map[String, String],
-      csrFile: () => CsrFile = () => new CsrFile(),
+      csrFile: Boolean => CsrFile = c => new CsrFile(ialign16 = c),
       flushUnit: () => riscv.PipelineFlush = () => new riscv.PipelineFlush
   ): Top = new Top(
     params.get("uartDivider").map(_.toInt).getOrElse(Top.defaultUartDivider),
@@ -182,7 +184,7 @@ object Emit {
     System.err.println(
       "usage: Emit <output dir> [uartDivider=<n>] [ramBytes=<n>] [variant=<Stall|Forward|EarlyBranch>] " +
         "[divLatency=<34|66>] [fetchDepth=<n>] [tickDivisor=<n>] [iWait=<n|rand<max>:<seed>>] " +
-        "[dWait=<n|rand<max>:<seed>>] [mutant=<name>] [obs=<0|1>]"
+        "[dWait=<n|rand<max>:<seed>>] [mutant=<name>] [cext=<none|c|zcb|zcmp>] [obs=<0|1>]"
     )
     sys.exit(2)
   }

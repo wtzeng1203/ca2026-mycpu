@@ -20,6 +20,8 @@ import riscv.{ASel, AluOp, BSel}
   *     to a misaligned target raises `target_misaligned` instead.
   *   - `target_misaligned`: the instruction raises the ISA's instruction-address-misaligned
   *     exception (there is no C extension). This core halts on it; from T3 on it is a trap.
+  *     With `ialign16` (T4 with the C extension) an instruction may start at any even address, so
+  *     no jump or branch raises it.
   *
   * `mutant` injects a known bug for the negative checks (VER-04), one of [[Execute.mutants]]:
   *   - `sra`: an arithmetic right shift is carried out as a logical one;
@@ -27,7 +29,7 @@ import riscv.{ASel, AluOp, BSel}
   *
   * It is `None` in every real build.
   */
-class Execute(mutant: Option[String] = None) extends Module {
+class Execute(mutant: Option[String] = None, ialign16: Boolean = false) extends Module {
   require(mutant.forall(Execute.mutants.contains), s"unknown mutant ${mutant.getOrElse("")}")
   val io = IO(new Bundle {
     val pc                = Input(UInt(32.W))
@@ -68,7 +70,7 @@ class Execute(mutant: Option[String] = None) extends Module {
   // exception. An instruction that raises it passes control nowhere (bootcamp 5.4; handout §T1.3).
   val target = Mux(d.jalr, alu.io.out(31, 1) ## 0.U(1.W), alu.io.out) // JALR clears bit 0
   transfers            := d.jal || d.jalr || (d.branch && branch_unit.io.taken)
-  io.target_misaligned := transfers && target(1, 0) =/= 0.U
+  io.target_misaligned := transfers && (if (ialign16) target(0) else target(1, 0) =/= 0.U)
   io.redirect.valid    := transfers && !io.target_misaligned
   io.redirect.bits     := target
 }

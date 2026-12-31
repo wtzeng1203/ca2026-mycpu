@@ -61,7 +61,7 @@
 # software-uart-console.
 #
 # What the user may set (the task's Makefile header and README document the common ones): BUILD,
-# MUTANT, ARCH, SBT, RV32EMU, UART_DIVIDER, RAM_BYTES, ELF, SIM_ARGS,
+# MUTANT, ARCH, OPT (software/opt.mk), SBT, RV32EMU, UART_DIVIDER, RAM_BYTES, ELF, SIM_ARGS,
 # MAX_CYCLES, SEEDS, SEED_FIRST, COSIM_VARIANTS, UART_ARGS, COSIM_PROGRAMS, KEEP_LOGS, BOOTCAMP_DIR,
 # BOOTCAMP_SRC.
 
@@ -104,6 +104,9 @@ ifneq ($(words $(ARCH))$(filter-out $(ARCHS),$(ARCH)),1)
 $(error ARCH must be one of: $(ARCHS); not '$(ARCH)')
 endif
 
+# The compiler setting of the C programs: OPT, OPT_NAME and SW_TAG, their output directory.
+include $(ROOT)/software/opt.mk
+
 TASK          := T$(TASK_NUM)
 BENCH_VARIANT := $(TASK_VARIANT)$(if $(MUTANT),+$(MUTANT))
 SBT     ?= sbt
@@ -112,8 +115,8 @@ MODEL   := t$(TASK_NUM)$(if $(STUDENT_TAG),-$(STUDENT_TAG))$(TASK_MODEL_SUFFIX)$
 OUT     := $(BUILD)/$(MODEL)
 GEN     := $(OUT)/gen
 
-SW_MYCPU   := $(BUILD)/sw/mycpu/$(ARCH)
-SW_RV32EMU := $(BUILD)/sw/rv32emu/$(ARCH)
+SW_MYCPU   := $(BUILD)/sw/mycpu/$(SW_TAG)
+SW_RV32EMU := $(BUILD)/sw/rv32emu/$(SW_TAG)
 RV32EMU    ?= $(ROOT)/externals/rv32emu/build/rv32emu
 
 # Elaboration parameters of the model: UART clock cycles per bit, and the RAM size in bytes
@@ -203,8 +206,8 @@ check-bootcamp:
 	@$(MAKE) --no-print-directory -C $(ROOT) bootcamp-gate BOOTCAMP_DIR=$(BOOTCAMP_DIR) BUILD=$(BUILD)
 
 # sw <log name> <make arguments>: build C programs, showing the end of the log on a failure
-sw = $(MAKE) --no-print-directory -C $(ROOT)/software $(2) > $(BUILD)/$(1).log 2>&1 || \
-    { tail -n 20 $(BUILD)/$(1).log >&2; exit 1; }
+sw = $(MAKE) --no-print-directory -C $(ROOT)/software OPT=$(OPT) $(2) > $(BUILD)/$(1)$(OPT_NAME).log 2>&1 || \
+    { tail -n 20 $(BUILD)/$(1)$(OPT_NAME).log >&2; exit 1; }
 
 # The programs for the model, for one build (software-rv32i, ...) and for $(ARCH).
 $(addprefix software-,$(ARCHS)): software-%: | $(BUILD)
@@ -284,7 +287,7 @@ quiz: verilator software
 UART_ARGS ?=
 check-uart: verilator software software-uart-console
 	@UART_MAX_CYCLES=$$((20000 * $(UART_DIVIDER))) $(ROOT)/software/scripts/check-model.sh uart $(OUT)/Vsim \
-	    $(SW_MYCPU)/uart.elf $(SW_UART_CONSOLE)/sw/mycpu/$(ARCH)/uart.elf $(UART_ARGS)
+	    $(SW_MYCPU)/uart.elf $(SW_UART_CONSOLE)/sw/mycpu/$(SW_TAG)/uart.elf $(UART_ARGS)
 
 # T1-04 for whole C programs: the model's +retire-log, replayed against the golden model (sim.mk's
 # sim_cosim, with $(TASK_PACKAGE).RetireLogCheck as the checker). The log gives the cycles between
@@ -318,12 +321,12 @@ cosim-programs: verilator software
 
 # One run of the benchmarks on this model and ARCH: one CSV row per workload, into $(BENCH_OUT).
 BENCH_DIR := $(BUILD)/bench
-BENCH_CSV := $(BENCH_DIR)/t$(TASK_NUM)$(if $(MUTANT),-$(MUTANT)).csv
+BENCH_CSV := $(BENCH_DIR)/t$(TASK_NUM)$(CEXT_NAME)$(OPT_NAME)$(if $(MUTANT),-$(MUTANT)).csv
 BENCH_OUT ?= $(BENCH_CSV)
 
 .PHONY: bench bench-one
 bench-one: verilator software software-qr-bitwise
-	@$(ROOT)/scripts/bench-run.sh $(OUT)/Vsim $(SW_MYCPU) $(SW_QR_BITWISE)/sw/mycpu/$(ARCH) $(TASK) $(BENCH_VARIANT) $(ARCH) \
+	@$(ROOT)/scripts/bench-run.sh $(OUT)/Vsim $(SW_MYCPU) $(SW_QR_BITWISE)/sw/mycpu/$(SW_TAG) $(TASK) $(BENCH_VARIANT) $(ARCH) \
 	    $(BENCH_OUT)
 
 # With TASK_BENCH_KNOB, one model and build per configuration; a part that fails leaves
@@ -366,5 +369,5 @@ indent:
 clean:
 	$(RM) -r $(foreach m,$(or $(TASK_MODELS),t$(TASK_NUM)),$(BUILD)/$(m) $(addprefix $(BUILD)/$(m)-,$(MUTANTS))) \
 	    $(if $(STUDENT_TAG),$(wildcard $(BUILD)/t$(TASK_NUM)-$(STUDENT_TAG)*)) \
-	    $(BENCH_DIR)/t$(TASK_NUM).csv $(patsubst %,$(BENCH_DIR)/t$(TASK_NUM)-%.csv,$(MUTANTS)) $(TASK_CLEAN) \
+	    $(BENCH_DIR)/t$(TASK_NUM).csv $(wildcard $(patsubst %,$(BENCH_DIR)/t$(TASK_NUM)-%*.csv,$(CEXTS) $(OPTS))) $(patsubst %,$(BENCH_DIR)/t$(TASK_NUM)-%.csv,$(MUTANTS)) $(TASK_CLEAN) \
 	    $(SW_QR_BITWISE) $(SW_UART_CONSOLE) target build

@@ -162,8 +162,10 @@ class InterruptRequest extends Bundle {
   *
   * @param mtvecReset
   *   the reset value of `mtvec` (T3-02: the RAM base, direct mode)
+  * @param ialign16
+  *   the core has the C extension (T4): `misa` shows it, and bit 1 of `mepc` is writable
   */
-class CsrFile(mtvecReset: Long = 0x80000000L) extends Module {
+class CsrFile(mtvecReset: Long = 0x80000000L, ialign16: Boolean = false) extends Module {
   require(mtvecReset >= 0 && mtvecReset < (1L << 32) && (mtvecReset & 2) == 0, "mtvec resets to mode 0 or 1")
   import CsrFile._
 
@@ -226,7 +228,7 @@ class CsrFile(mtvecReset: Long = 0x80000000L) extends Module {
 
   // the CSRs that do not read 0, by address
   val nonzero: Seq[(Int, UInt)] = Seq(
-    Address.Misa          -> misa.U(32.W),
+    Address.Misa          -> (if (ialign16) misaC else misa).U(32.W),
     Address.Mstatus       -> mstatus,
     Address.Mtvec         -> mtvec,
     Address.Mie           -> mie,
@@ -307,7 +309,7 @@ class CsrFile(mtvecReset: Long = 0x80000000L) extends Module {
   }
   when(writes_to(Address.Mie))(mie           := wdata & interruptMask.U(32.W))
   when(writes_to(Address.Mscratch))(mscratch := wdata)
-  when(writes_to(Address.Mepc))(mepc         := Cat(wdata(31, 2), 0.U(2.W)))
+  when(writes_to(Address.Mepc))(mepc := (if (ialign16) Cat(wdata(31, 1), 0.U(1.W)) else Cat(wdata(31, 2), 0.U(2.W))))
   when(writes_to(Address.Mcause) && legal_cause(wdata)) { // any other value: mcause stays
     mcause_interrupt := wdata(31)
     mcause_code      := wdata(4, 0)
@@ -392,9 +394,11 @@ class CsrFile(mtvecReset: Long = 0x80000000L) extends Module {
     Mux(io.trap.interrupt && mtvec_mode === 1.U, vectored, direct)
   }
 
-  // a core's pc is always word-aligned (IALIGN is 32), it takes only an interrupt that is
+  // a core's pc is always word-aligned (IALIGN is 32), or even with the C extension
+  // (IALIGN is 16), it takes only an interrupt that is
   // requested, and it raises only the exceptions of T3-02
-  assert(!trap_taken || io.trap.epc(1, 0) === 0.U, "trap.epc must be word-aligned")
+  if (ialign16) assert(!trap_taken || !io.trap.epc(0), "trap.epc must be even")
+  else assert(!trap_taken || io.trap.epc(1, 0) === 0.U, "trap.epc must be word-aligned")
   assert(!io.trap.interrupt || io.irq.valid, "trap.interrupt without an interrupt request")
   assert(
     !io.trap.exception || io.trap.interrupt || listed(Trap.raisedExceptions, io.trap.cause),
@@ -443,6 +447,9 @@ object CsrFile {
 
   /** `misa`: MXL = 1 (32 bits), I and M. */
   val misa: Long = (1L << 30) | (1L << 8) | (1L << 12)
+
+  /** `misa` of a core with the C extension. */
+  val misaC: Long = misa | (1L << 2)
 
   /** The reset value of `mstatus`, and what it reads at least: MPP = 3. */
   val mstatusMpp: Long = 3L << 11

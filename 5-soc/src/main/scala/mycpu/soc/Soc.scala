@@ -7,7 +7,7 @@ package mycpu.soc
 import java.nio.file.{Files, Path, Paths}
 
 import chisel3._
-import mycpu.common.{MemMap, ObsBus, ObsGroups, SimCtrl, SimTop, TopGen, Uart}
+import mycpu.common.{Cext, MemMap, ObsBus, ObsGroups, SimCtrl, SimTop, TopGen, Uart}
 import mycpu.csrtrap.Clint
 import mycpu.pipeline.{CPU, PipeProbes, PipelineConfig, Variant}
 import mycpu.singlecycle.Probes
@@ -284,7 +284,8 @@ object Soc {
   * `ramBytes=<n>`, `variant=<Stall|Forward|EarlyBranch>`, `divLatency=<34|66>`,
   * `fetchDepth=<n>`, `tickDivisor=<n>`, `syncRead=<0|1>`, `ramWait=<n|rand<max>:<seed>>` (wait
   * states of the RAM: a number, or random up to `max`, a power of two minus one, from an LFSR
-  * seeded with `seed`), `vgaShift=<n>`, `obs=<0|1>` (the probes, on by default), and
+  * seeded with `seed`), `vgaShift=<n>`, `cext=<none|c|zcb|zcmp>` (the compressed
+  * extensions), `obs=<0|1>` (the probes, on by default), and
   * `mutant=<name>` (VER-04): a bug of the bus (`drop-awvalid`, `no-decerr`), the RAM, the VGA or the UART
   * (`SocConfig.mutants`), or of the core (`PipelineConfig.mutants`), see
   * [[SocConfig.withMutant]].
@@ -303,6 +304,7 @@ object Emit {
     "ramWait",
     "vgaShift",
     "mutant",
+    "cext",
     "obs"
   )
 
@@ -347,7 +349,8 @@ object Emit {
         core = base.core.copy(
           variant = params.get("variant").map(Variant(_)).getOrElse(base.core.variant),
           divLatency = int("divLatency", base.core.divLatency),
-          fetchDepth = int("fetchDepth", base.core.fetchDepth)
+          fetchDepth = int("fetchDepth", base.core.fetchDepth),
+          cext = params.get("cext").map(Cext(_)).getOrElse(base.core.cext)
         ),
         uartDivider = int("uartDivider", base.uartDivider),
         ramBytes = int("ramBytes", base.ramBytes),
@@ -373,7 +376,8 @@ object Emit {
     System.err.println(
       "usage: Emit <output dir> [bootRom=<file>] [uartDivider=<n>] [ramBytes=<n>] " +
         "[variant=<Stall|Forward|EarlyBranch>] [divLatency=<34|66>] [fetchDepth=<n>] [tickDivisor=<n>] " +
-        "[syncRead=<0|1>] [ramWait=<n|rand<max>:<seed>>] [vgaShift=<n>] [mutant=<name>] [obs=<0|1>]"
+        "[syncRead=<0|1>] [ramWait=<n|rand<max>:<seed>>] [vgaShift=<n>] [mutant=<name>] " +
+        "[cext=<none|c|zcb|zcmp>] [obs=<0|1>]"
     )
     sys.exit(2)
   }

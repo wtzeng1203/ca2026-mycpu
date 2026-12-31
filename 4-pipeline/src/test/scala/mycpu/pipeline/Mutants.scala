@@ -32,7 +32,7 @@ object MutantEmit {
   /** The system that `params` describes, with the mutant `params("mutant")`. */
   def top(params: Map[String, String]): Top = params.get("mutant") match {
     case Some("mtip-bit5") =>
-      Emit.top(params - "mutant", csrFile = mycpu.csrtrap.MutantEmit.csrMutants("mtip-bit5"))
+      Emit.top(params - "mutant", csrFile = c => new mycpu.csrtrap.CsrMutants.MtipBit5(c))
     case Some("no-flush") =>
       val variant = params.get("variant").map(Variant(_)).getOrElse(Variant.Forward)
       PipelineConfig.requireApplies("no-flush", variant)

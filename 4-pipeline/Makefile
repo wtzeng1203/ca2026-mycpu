@@ -31,6 +31,10 @@
 # seeded LFSR (default 0). Each combination has a model of its own (build/t4-forward/,
 # build/t4-stall-div66/, build/t4-forward-i2-d1/, ...).
 #
+# CEXT=none (the default), c, zcb or zcmp adds the compressed extensions to the core (sim/cext.mk) and
+# their builds to ARCH: rv32imc_zicsr, rv32imc_zicsr_zcb and rv32imc_zicsr_zcb_zcmp. Its models and
+# benchmark files have names of their own (build/t4-forward-zcmp/, build/bench/t4-zcmp.csv).
+#
 # ARCH=rv32im_zicsr (the default) runs the programs built with hardware multiply and divide;
 # ARCH=rv32i_zicsr the builds without M. `make bench` runs both.
 #
@@ -50,6 +54,7 @@ variant_name = $(shell printf '%s' $(call sq,$(1)) | tr A-Z a-z)
 
 # The student's configuration (EX-08): the defaults below come from student.json when it exists.
 include ../sim/student.mk
+include ../sim/cext.mk
 
 DIV_LATENCIES := 34 66
 DIV_LATENCY   ?= $(or $(STUDENT_DIV_LATENCY),34)
@@ -81,15 +86,15 @@ TASK_SOURCE_DIRS  := $(CURDIR)/src/main/scala/mycpu/pipeline \
                      $(abspath ../3-csr-trap/src/main/scala/mycpu/csrtrap) \
                      $(abspath ../2-rv32im/src/main/scala/mycpu/rv32im) \
                      $(abspath ../1-single-cycle/src/main/scala/mycpu/singlecycle)
-TASK_VARIANT      := $(VARIANT)$(if $(filter-out 34,$(DIV_LATENCY)),+div$(DIV_LATENCY))$(if \
+TASK_VARIANT      := $(VARIANT)$(CEXT_LABEL)$(if $(filter-out 34,$(DIV_LATENCY)),+div$(DIV_LATENCY))$(if \
                      $(filter-out 0,$(I_WAIT)),+i$(I_WAIT))$(if $(filter-out 0,$(D_WAIT)),+d$(D_WAIT))$(if \
                      $(filter-out 1,$(TICK_DIVISOR)),+tick$(TICK_DIVISOR))
-TASK_MODEL_SUFFIX := -$(call variant_name,$(VARIANT))$(if $(filter-out 34,$(DIV_LATENCY)),-div$(DIV_LATENCY))$(call \
+TASK_MODEL_SUFFIX := -$(call variant_name,$(VARIANT))$(CEXT_NAME)$(if $(filter-out 34,$(DIV_LATENCY)),-div$(DIV_LATENCY))$(call \
                      wait_suffix,i,$(I_WAIT))$(call wait_suffix,d,$(D_WAIT))$(if \
                      $(filter-out 1,$(TICK_DIVISOR)),-tick$(TICK_DIVISOR))
 TASK_MODELS       := $(foreach v,$(VARIANTS),t4-$(call variant_name,$(v)))
 TASK_EMIT_PARAMS  := variant=$(VARIANT) divLatency=$(DIV_LATENCY) tickDivisor=$(TICK_DIVISOR) iWait=$(I_WAIT) \
-                     dWait=$(D_WAIT)
+                     dWait=$(D_WAIT)$(if $(CEXT_ON), cext=$(CEXT))
 # the mutants of the CSR file (T3's CsrMutants) and of the flush unit are test code: MutantEmit
 # takes every mutant
 TASK_EMIT_MAIN    := $(if $(MUTANT),pipeline/Test/runMain mycpu.pipeline.MutantEmit)
@@ -99,11 +104,11 @@ TASK_MUTANT_SOURCES := $(CURDIR)/src/test/scala/mycpu/pipeline/Mutants.scala \
                        $(abspath ../3-csr-trap/src/test/scala/mycpu/csrtrap/RetireLogCheck.scala)
 TASK_ELF          := jit
 # T3's checker and golden model (the ISA is T3's), with this system's tick divisor
-TASK_COSIM_CHECK  := pipeline/Test/runMain mycpu.csrtrap.RetireLogCheck --tick=$(TICK_DIVISOR)
+TASK_COSIM_CHECK  := pipeline/Test/runMain mycpu.csrtrap.RetireLogCheck --tick=$(TICK_DIVISOR)$(if $(CEXT_ON), --cext=$(CEXT))
 
 MUTANTS := sra no-forward-mem no-flush mtip-bit5
 
-ARCHS := rv32im_zicsr rv32i_zicsr
+ARCHS := $(strip rv32im_zicsr rv32i_zicsr $(CEXT_ARCHS))
 ARCH  ?= rv32im_zicsr
 
 # Every program stalls on a pipeline (filling it, flushes, the hazards), whatever the build.
@@ -114,7 +119,7 @@ COSIM_PROGRAMS       ?=
 # make bench: one model per variant and build (<variant>/<arch>)
 BENCH_CONFIGS ?= $(foreach v,$(VARIANTS),$(v)/rv32i_zicsr $(v)/rv32im_zicsr)
 TASK_BENCH_KNOB := VARIANT
-bench_part     = $(BENCH_DIR)/t4-parts/$(subst /,-,$(1))$(if $(MUTANT),+$(MUTANT)).csv
+bench_part     = $(BENCH_DIR)/t4-parts/$(subst /,-,$(1))$(OPT_NAME)$(CEXT_LABEL)$(if $(MUTANT),+$(MUTANT)).csv
 BENCH_OUT      = $(call bench_part,$(VARIANT)/$(ARCH))
 TASK_CLEAN     = $(BENCH_DIR)/t4-parts $(wildcard $(BUILD)/t4-*)
 

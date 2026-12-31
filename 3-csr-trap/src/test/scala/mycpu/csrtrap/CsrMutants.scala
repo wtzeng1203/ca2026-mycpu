@@ -14,7 +14,7 @@ import chisel3._
 object CsrMutants {
 
   /** `mtip-bit5`: `mip.MTIP` is at bit 5 (the supervisor timer bit) instead of bit 7. */
-  class MtipBit5 extends CsrFile {
+  class MtipBit5(ialign16: Boolean = false) extends CsrFile(ialign16 = ialign16) {
     mip := (io.meip.asUInt << CsrFile.Mei).pad(32) | (io.mtip.asUInt << 5).pad(32) |
       (io.msip.asUInt << CsrFile.Msi).pad(32)
   }

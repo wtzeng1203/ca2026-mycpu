@@ -45,8 +45,11 @@ import mycpu.singlecycle.DecodedInst
   *   go to T1's `Execute`, `no-sign-fix` to the divider; `mulh-unsigned` makes `mulh` multiply
   *   unsigned (as `mulhu`), and `no-div-stall` makes a division done at once, before the divider
   *   answers. `None` in every real build.
+  * @param ialign16
+  *   T1's `Execute` takes it: an instruction may start at any even address (T4 with the C extension)
   */
-class Execute(divLatency: Int = Divider.DIV_LATENCY, mutant: Option[String] = None) extends Module {
+class Execute(divLatency: Int = Divider.DIV_LATENCY, mutant: Option[String] = None, ialign16: Boolean = false)
+    extends Module {
   require(mutant.forall(Execute.mutants.contains), s"unknown mutant ${mutant.getOrElse("")}")
   val io = IO(new Bundle {
     val valid             = Input(Bool())
@@ -75,7 +78,7 @@ class Execute(divLatency: Int = Divider.DIV_LATENCY, mutant: Option[String] = No
   // run showed it, in which cycle and signal, and why the fix is right).
 
   // T1's stage, unchanged: the student's own answer to exercise 1.4 serves here too
-  val base = Module(new mycpu.singlecycle.Execute(mutant.filter(mycpu.singlecycle.Execute.mutants)))
+  val base = Module(new mycpu.singlecycle.Execute(mutant.filter(mycpu.singlecycle.Execute.mutants), ialign16))
   base.io.pc           := io.pc
   base.io.decoded      := io.decoded
   base.io.rs1_data     := io.rs1_data

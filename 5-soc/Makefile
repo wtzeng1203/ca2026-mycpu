@@ -41,6 +41,10 @@
 # states to every RAM response. Each combination has a model of its own (build/t5-forward/,
 # build/t5-stall-async-w2/, ...).
 #
+# CEXT=none (the default), c, zcb or zcmp adds the compressed extensions to the core (sim/cext.mk) and
+# their builds to ARCH: rv32imc_zicsr, rv32imc_zicsr_zcb and rv32imc_zicsr_zcb_zcmp. Its models and
+# benchmark files have names of their own (build/t5-forward-zcmp/, build/bench/t5-zcmp.csv).
+#
 # MUTANT=no-decerr (the crossbar answers an unmapped address with OKAY, a bug of the bus),
 # ram-wstrb-reversed (the RAM applies a store's byte strobes in reverse order), vga-no-id (the
 # VGA's ID register reads 0), uart-no-hold (the UART drops a TXDATA store while its FIFO is full) or
@@ -60,6 +64,7 @@ variant_name = $(shell printf '%s' $(call sq,$(1)) | tr A-Z a-z)
 
 # The student's configuration (EX-08): the defaults below come from student.json when it exists.
 include ../sim/student.mk
+include ../sim/cext.mk
 
 DIV_LATENCIES := 34 66
 DIV_LATENCY   ?= $(or $(STUDENT_DIV_LATENCY),34)
@@ -90,10 +95,10 @@ TASK_SOURCE_DIRS  := $(CURDIR)/src/main/scala/mycpu/soc \
                      $(abspath ../3-csr-trap/src/main/scala/mycpu/csrtrap) \
                      $(abspath ../2-rv32im/src/main/scala/mycpu/rv32im) \
                      $(abspath ../1-single-cycle/src/main/scala/mycpu/singlecycle)
-TASK_VARIANT      := $(VARIANT)$(if $(filter-out 34,$(DIV_LATENCY)),+div$(DIV_LATENCY))$(if \
+TASK_VARIANT      := $(VARIANT)$(CEXT_LABEL)$(if $(filter-out 34,$(DIV_LATENCY)),+div$(DIV_LATENCY))$(if \
                      $(filter 0,$(SYNC_READ)),+async)$(if $(filter-out 0,$(RAM_WAIT)),+w$(RAM_WAIT))$(if \
                      $(filter-out 1,$(TICK_DIVISOR)),+tick$(TICK_DIVISOR))
-TASK_MODEL_SUFFIX := -$(call variant_name,$(VARIANT))$(if $(filter-out 34,$(DIV_LATENCY)),-div$(DIV_LATENCY))$(if \
+TASK_MODEL_SUFFIX := -$(call variant_name,$(VARIANT))$(CEXT_NAME)$(if $(filter-out 34,$(DIV_LATENCY)),-div$(DIV_LATENCY))$(if \
                      $(filter 0,$(SYNC_READ)),-async)$(if $(filter-out 0,$(RAM_WAIT)),-w$(subst :,s,$(RAM_WAIT)))$(if \
                      $(filter-out 1,$(TICK_DIVISOR)),-tick$(TICK_DIVISOR))
 TASK_MODELS       := $(foreach v,$(VARIANTS),t5-$(call variant_name,$(v)))
@@ -101,7 +106,7 @@ TASK_ELF          := fibonacci
 
 MUTANTS := no-decerr ram-wstrb-reversed vga-no-id uart-no-hold sra
 
-ARCHS := rv32im_zicsr rv32i_zicsr
+ARCHS := $(strip rv32im_zicsr rv32i_zicsr $(CEXT_ARCHS))
 ARCH  ?= rv32im_zicsr
 
 # The boot ROM image (T5-05), which the model is elaborated with. It does not depend on ARCH.
@@ -114,10 +119,10 @@ endif
 override BUILD := $(abspath $(if $(filter /%,$(BUILD)),,$(ROOT)/)$(BUILD))
 BOOT_BIN := $(BUILD)/sw/boot/boot.bin
 TASK_EMIT_PARAMS := variant=$(VARIANT) divLatency=$(DIV_LATENCY) tickDivisor=$(TICK_DIVISOR) \
-                    syncRead=$(SYNC_READ) ramWait=$(RAM_WAIT) bootRom=$(BOOT_BIN)
+                    syncRead=$(SYNC_READ) ramWait=$(RAM_WAIT) bootRom=$(BOOT_BIN)$(if $(CEXT_ON), cext=$(CEXT))
 # T3's checker and golden model (the ISA is T3's) with the boot ROM, the VGA and this system's tick divisor
 TASK_COSIM_CHECK  = soc/Test/runMain mycpu.soc.RetireLogCheck --tick=$(TICK_DIVISOR) --boot=$(BOOT_BIN) \
-                    $(if $(RAM_BYTES),--ram=$(RAM_BYTES))
+                    $(if $(RAM_BYTES),--ram=$(RAM_BYTES))$(if $(CEXT_ON), --cext=$(CEXT))
 
 # Every program stalls on the pipeline and the bus, whatever the build.
 TASK_STALL_ARCHS     := $(ARCHS)
@@ -128,7 +133,7 @@ COSIM_PROGRAMS       ?=
 # make bench: one model per variant and build (<variant>/<arch>), with this RAM and its wait states
 BENCH_CONFIGS ?= $(foreach v,$(VARIANTS),$(v)/rv32i_zicsr $(v)/rv32im_zicsr)
 TASK_BENCH_KNOB := VARIANT
-bench_part     = $(BENCH_DIR)/t5-parts/$(subst /,-,$(1))$(if $(MUTANT),+$(MUTANT)).csv
+bench_part     = $(BENCH_DIR)/t5-parts/$(subst /,-,$(1))$(OPT_NAME)$(CEXT_LABEL)$(if $(MUTANT),+$(MUTANT)).csv
 BENCH_OUT      = $(call bench_part,$(VARIANT)/$(ARCH))
 TASK_CLEAN     = $(BENCH_DIR)/t5-parts $(wildcard $(BUILD)/t5-*)
 
@@ -187,7 +192,7 @@ include ../sim/vga.mk
 
 # The shell with its console on the UART, as on a board: it reads and writes the UART only.
 SW_SHELL_UART := $(BUILD)/sw-shell-uart
-SHELL_UART    := $(SW_SHELL_UART)/sw/mycpu/$(ARCH)/shell.elf
+SHELL_UART    := $(SW_SHELL_UART)/sw/mycpu/$(SW_TAG)/shell.elf
 .PHONY: software-shell-uart
 software-shell-uart: | $(BUILD)
 	@$(call sw,sw-shell-uart-$(ARCH),shell PLATFORM=mycpu ARCH=$(ARCH) CONSOLE_UART=1 BUILD=$(SW_SHELL_UART))
@@ -221,8 +226,8 @@ demo: verilator software-shell-uart
 
 SW_PHONE      := $(BUILD)/sw-phone
 SW_PHONE_LIVE := $(BUILD)/sw-phone-live
-PHONE_ELF      := $(SW_PHONE)/sw/mycpu/$(ARCH)/phone.elf
-PHONE_LIVE_ELF := $(SW_PHONE_LIVE)/sw/mycpu/$(ARCH)/phone.elf
+PHONE_ELF      := $(SW_PHONE)/sw/mycpu/$(SW_TAG)/phone.elf
+PHONE_LIVE_ELF := $(SW_PHONE_LIVE)/sw/mycpu/$(SW_TAG)/phone.elf
 PHONE_TESTS    := $(CURDIR)/tests/phone
 PHONE_CHECK    := $(PHONE_TESTS)/check-phone.sh
 .PHONY: software-phone software-phone-live
