@@ -46,8 +46,10 @@ class FetchedInst extends Bundle {
   *   the first pc fetched
   * @param depth
   *   the most instructions requested and not yet handed to ID
+  * @param ialign16
+  *   the core has 16-bit instructions: check that no word is requested twice between two redirects
   */
-class Fetch(resetPc: Long, depth: Int) extends Module {
+class Fetch(resetPc: Long, depth: Int, ialign16: Boolean = false) extends Module {
   require(depth >= 1, "the fetch unit needs room for one instruction")
   val io = IO(new Bundle {
     val imem        = new riscv.MemPort
@@ -117,4 +119,16 @@ class Fetch(resetPc: Long, depth: Int) extends Module {
 
   assert(!keep || queue.io.enq.ready, "a fetched instruction found no room in the queue")
   assert(!resp.valid || outstanding =/= 0.U || req.fire, "a response without a request")
+
+  // an `if`, so that a core without 16-bit instructions keeps its circuit
+  if (ialign16) {
+    val asked = RegInit(false.B) // a word was requested since the last redirect
+    val last  = Reg(UInt(32.W))  // the address of the latest one
+    when(req.fire) {
+      asked := true.B
+      last  := req.bits.addr
+    }
+    when(flush)(asked := false.B)
+    assert(!req.fire || !asked || req.bits.addr === last + 4.U, "a request that is not for the next word")
+  }
 }

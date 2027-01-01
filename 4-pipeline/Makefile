@@ -9,8 +9,8 @@
 #                           programs per variant, default 500)
 #   make cosim-random       VER-05 alone: the random programs on each variant against the golden model
 #                           (SEEDS=<n> from SEED_FIRST=<first>, COSIM_VARIANTS=<variants>)
-#   make rvc-test           the specs of the compressed extensions (docs/rvc/): the decode table and the
-#                           golden model so far
+#   make rvc-test           the specs of the compressed extensions (docs/rvc/): the decode table, the
+#                           golden model, and the decoder, aligner and traps of the core
 #   make verilator          emit SimTop.sv and build the Verilator model into build/t4-<variant>/
 #   make sim ELF=<file>     run a program on the model (SIM_ARGS="+retire-log=... +trace=...")
 #   make test-programs      every MANIFEST program up to T4 (user and privileged) against its expected output
@@ -132,7 +132,7 @@ test-riscv-tests: export VARIANT := $(VARIANT)
 
 # The compressed extensions. Every spec of them belongs in one of these lists.
 RVC_COMMON_SPECS := Decode16Spec RetireLogSpec
-RVC_SPECS        := IssRvcSpec RetireLogUopSpec RandomRvcSpec
+RVC_SPECS        := IssRvcSpec RetireLogUopSpec RandomRvcSpec RvcDecodeSpec FetchSpec
 
 .PHONY: rvc-test
 rvc-test: check-bootcamp
