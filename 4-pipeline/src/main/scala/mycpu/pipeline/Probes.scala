@@ -36,7 +36,7 @@ object PipeProbes {
     val o        = Wire(new ObsPipe)
     val enq      = tap(cpu.fetch.queue.io.enq)
     val redirect = tap(cpu.fetch.io.redirect.valid)
-    val head     = tap(cpu.fetch.io.deq)
+    val head     = tap(cpu.head)
     val ex       = tap(cpu.ex)
     val exNext   = tap(cpu.ex_next.valid)
     val exFree   = tap(cpu.ex_free)
@@ -48,7 +48,7 @@ object PipeProbes {
     val wb       = tap(cpu.wb)
     // IF: the word that the fetch unit keeps in this cycle (it enters the queue at the next edge)
     o.fetch := stage(enq.valid, enq.bits.pc, enq.bits.inst, false.B, redirect, !enq.valid)
-    // ID: the head of the queue, which ID decodes; the queue keeps no bubble
+    // ID: the head of the queue (of the aligner, with 16-bit instructions), which ID decodes; no bubble
     o.decode := stage(head.valid, head.bits.pc, head.bits.inst, head.valid && !head.ready, redirect, false.B)
     // EX's register always takes its input, which is its own instruction while EX cannot hand it on
     o.execute := stage(ex.valid, ex.bits.pc, ex.bits.inst, ex.valid && !exFree, flushEx, !exNext)

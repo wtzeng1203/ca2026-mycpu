@@ -132,7 +132,7 @@ test-riscv-tests: export VARIANT := $(VARIANT)
 
 # The compressed extensions. Every spec of them belongs in one of these lists.
 RVC_COMMON_SPECS := Decode16Spec RetireLogSpec
-RVC_SPECS        := IssRvcSpec RetireLogUopSpec RandomRvcSpec RvcDecodeSpec FetchSpec
+RVC_SPECS        := IssRvcSpec RetireLogUopSpec RandomRvcSpec RvcDecodeSpec FetchSpec RvcTrapSpec
 
 .PHONY: rvc-test
 rvc-test: check-bootcamp

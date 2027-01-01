@@ -24,8 +24,9 @@ import riscv.{ASel, BSel, HaltCause}
 
 /** What ID hands to EX: the decoded instruction, the operands read in ID, whether the fetch
   * failed, and for the `EarlyBranch` variant the outcome of a branch or jump resolved in ID.
+  * `inst` has the raw bits of the instruction, `d` and the others describe what it stands for.
   */
-class IdEx extends Bundle {
+class IdEx(ialign16: Boolean = false) extends Bundle {
   val pc          = UInt(32.W)
   val inst        = UInt(32.W)
   val d           = new DecodedInst
@@ -39,13 +40,16 @@ class IdEx extends Bundle {
   val taken      = Bool()
   val target     = UInt(32.W)
   val misaligned = Bool()
+  // only in a core with 16-bit instructions
+  val compressed  = Option.when(ialign16)(Bool()) // 2 bytes, not 4
+  val fault_upper = Option.when(ialign16)(Bool()) // only the second half failed to fetch
 }
 
 /** What EX hands to MEM: the instruction, what EX computed for `rd` (`result`), the address and
   * data of an access, the CSR operand, a branch's outcome, and the causes of an
   * exception found so far.
   */
-class ExMem extends Bundle {
+class ExMem(ialign16: Boolean = false) extends Bundle {
   val pc          = UInt(32.W)
   val inst        = UInt(32.W)
   val d           = new DecodedInst
@@ -59,6 +63,9 @@ class ExMem extends Bundle {
   val taken       = Bool()
   val target      = UInt(32.W) // of a jump or branch, also a misaligned one
   val misaligned  = Bool()     // the target of a jump or taken branch is misaligned
+  // only in a core with 16-bit instructions
+  val compressed  = Option.when(ialign16)(Bool())
+  val fault_upper = Option.when(ialign16)(Bool())
 }
 
 /** The five-stage pipelined RV32IM_Zicsr_Zicntr_Zihpm_Zifencei machine-mode core (T4): fetch (IF),
@@ -111,6 +118,11 @@ class ExMem extends Bundle {
   * committed, which needs their response), and the fetch unit drops every instruction it holds or
   * has requested and fetches again from the pc after the `fence.i`.
   *
+  * '''16-bit instructions''' (`config.cext`, docs/rvc/rules.md). An [[Aligner]] between the fetch
+  * unit and ID cuts the words into instructions, and [[Rvc]] turns a 16-bit one into the 32-bit
+  * instruction it stands for, so the decoder and the hazard handling stay as they are. Its raw
+  * bits and its length go with it to MEM. Without them neither module is built.
+  *
   * '''Counters''' (T3-04, T4-05). `minstret` counts the instructions that commit. Every cycle in
   * which none does is charged to one event of the partition: a D-side wait (MEM waits for its
   * response), or the event that the bubble in MEM was made for ([[Slot]]): divider busy (EX held
@@ -148,7 +160,7 @@ class CPU(
   val early   = variant == Variant.EarlyBranch // branches resolve in ID
   val active  = !reset.asBool
 
-  val fetch      = Module(new Fetch(resetPc, config.fetchDepth))
+  val fetch      = Module(new Fetch(resetPc, config.fetchDepth, config.cext.c))
   val decode     = Module(new InstructionDecode)
   val regs       = Module(new riscv.RegFile)
   val hazard     = Module(new HazardUnit(variant))
@@ -186,19 +198,31 @@ class CPU(
     f.io.value
   }
 
-  /** The address after the instruction at `pc` (every instruction has 4 bytes as yet). */
-  def after(pc: UInt): UInt = pc + 4.U
+  /** The address after the instruction at `pc`: 2 bytes on if it is `compressed`, else 4. */
+  def after(pc: UInt, compressed: Option[Bool]): UInt = pc + compressed.fold(4.U)(Mux(_, 2.U, 4.U))
 
   val no_result = Wire(Valid(new riscv.Result))
   no_result := 0.U.asTypeOf(no_result)
 
   // ======== ID: the head of the fetch unit's queue
-  val head = fetch.io.deq
-  val d    = decode.io.decoded
-  val sys  = decode.io.system
-  decode.io.inst := head.bits.inst
+  // (with 16-bit instructions, of the aligner behind it)
+  val aligner = Option.when(config.cext.c)(Module(new Aligner(resetPc)))
+  aligner.foreach(_.io.enq <> fetch.io.deq)
+  val head: DecoupledIO[FetchedInst] = aligner.map(_.io.deq).getOrElse(fetch.io.deq)
+  // what ID decodes: a 16-bit instruction as the 32-bit one it stands for, or 0 (illegal) if it
+  // must trap. `head.bits.inst` keeps the raw bits, for mtval and the retire record.
+  val id_inst = aligner match {
+    case Some(a) =>
+      val rvc = Module(new Rvc(config.cext))
+      rvc.io.half := a.io.deq.bits.inst(15, 0)
+      Mux(a.io.deq.bits.compressed, rvc.io.inst, a.io.deq.bits.inst)
+    case None => head.bits.inst
+  }
+  val d   = decode.io.decoded
+  val sys = decode.io.system
+  decode.io.inst := id_inst
   // fence.i: the pattern of T2's Zifencei entry (not a copy of it)
-  val fencei      = Decode.zifencei.head.bitPat === head.bits.inst
+  val fencei      = Decode.zifencei.head.bitPat === id_inst
   val serializing = Wire(Bool()) // the instruction waits for every older one, and every younger one for it
 
   // which registers the instruction reads; a field it does not use may hold anything
@@ -244,11 +268,11 @@ class CPU(
   }
 
   // ======== the stage registers' current contents
-  val id_ex_next  = Wire(new Slot(new IdEx))
-  val ex_mem_next = Wire(new Slot(new ExMem))
-  val ex_next     = Wire(new Slot(new IdEx)) // what EX holds next: ID's slot, or its own instruction
-  val id_issue    = Wire(Bool())             // the instruction in ID leaves for EX at the end of this cycle
-  val id_bubble   = Wire(UInt(Stage.eventBits.W))
+  val id_ex_next  = Wire(new Slot(new IdEx(config.cext.c)))
+  val ex_mem_next = Wire(new Slot(new ExMem(config.cext.c)))
+  val ex_next     = Wire(new Slot(new IdEx(config.cext.c))) // what EX holds next: ID's slot, or its own instruction
+  val id_issue  = Wire(Bool()) // the instruction in ID leaves for EX at the end of this cycle
+  val id_bubble = Wire(UInt(Stage.eventBits.W))
 
   val flush_id_ex  = Wire(Bool())
   val flush_ex_mem = Wire(Bool())
@@ -313,20 +337,28 @@ class CPU(
     div_value := execute.io.result
   }
 
-  val exm = Wire(new ExMem)
+  val exm = Wire(new ExMem(config.cext.c))
   exm.pc          := e.pc
   exm.inst        := e.inst
   exm.d           := e.d
   exm.sys         := e.sys
   exm.serializing := e.serializing
   exm.fault       := e.fault
-  exm.result      := Mux(e.d.rd_source === RdSource.Link, after(e.pc), Mux(div_held, div_value, execute.io.result))
-  exm.addr        := execute.io.alu_result
-  exm.store_data  := ex_rs2
-  exm.rs1_data    := ex_rs1
-  exm.taken       := ex_taken
-  exm.target      := ex_target
-  exm.misaligned  := ex_misaligned
+  exm.result      := Mux(
+    e.d.rd_source === RdSource.Link,
+    after(e.pc, e.compressed),
+    Mux(div_held, div_value, execute.io.result)
+  )
+  exm.addr       := execute.io.alu_result
+  exm.store_data := ex_rs2
+  exm.rs1_data   := ex_rs1
+  exm.taken      := ex_taken
+  exm.target     := ex_target
+  exm.misaligned := ex_misaligned
+  if (config.cext.c) {
+    exm.compressed.get  := e.compressed.get
+    exm.fault_upper.get := e.fault_upper.get
+  }
   // a bubble into MEM: EX's own, or one made while the divider holds EX
   ex_mem_next := Slot(ex.valid && ex_done, exm, Mux(ex.valid, HpmEvents.DividerBusy.U, ex.bubble))
 
@@ -354,13 +386,14 @@ class CPU(
   cmd.bits.rs1      := mm.d.rs1
   cmd.bits.rs1_data := mm.rs1_data
 
-  val mem_pc4 = after(mm.pc)
+  val mem_pc4 = after(mm.pc, mm.compressed)
   // where MEM's instruction goes on, if it does not trap
   val mem_next_pc = Mux(mm.taken, mm.target, mem_pc4)
 
   // the causes of an exception, collected by the stages, ranked by T3's rule
   val causes = Wire(new ExceptionCauses)
-  causes.pc                := mm.pc
+  // mtval of a failed fetch: the half that failed (mepc is `oldest_pc`, the instruction's pc)
+  causes.pc                := mm.fault_upper.fold(mm.pc)(Mux(_, mm.pc + 2.U, mm.pc))
   causes.inst              := mm.inst
   causes.fetch_fault       := mm.fault
   causes.illegal           := !mm.d.legal || csr.io.csr.illegal
@@ -378,9 +411,11 @@ class CPU(
   val completes = Wire(Bool()) // MEM's instruction is over in this cycle
   val commit    = Wire(Bool()) // it commits
 
+  // the next instruction that ID gets; the aligner counts the half that it keeps
+  val expected_pc = aligner.map(_.io.expected_pc).getOrElse(fetch.io.expected_pc)
   // the oldest instruction that has not committed, for an interrupt
   val oldest_pc =
-    Mux(mem.valid, mm.pc, Mux(ex.valid, e.pc, Mux(head.valid, head.bits.pc, fetch.io.expected_pc)))
+    Mux(mem.valid, mm.pc, Mux(ex.valid, e.pc, Mux(head.valid, head.bits.pc, expected_pc)))
 
   // [CA26: Exercise 4.6] Where an interrupt is taken
   // Contract: `take_interrupt` is high in the cycles in which the core takes the interrupt that
@@ -500,7 +535,7 @@ class CPU(
   )
   head.ready := id_issue
 
-  val ide = Wire(new IdEx)
+  val ide = Wire(new IdEx(config.cext.c))
   ide.pc          := head.bits.pc
   ide.inst        := head.bits.inst
   ide.d           := d
@@ -513,7 +548,11 @@ class CPU(
   ide.taken       := id_branch.valid
   ide.target      := id_branch.bits
   ide.misaligned  := id_misaligned
-  id_ex_next      := Slot(id_issue, ide, id_bubble)
+  for (a <- aligner) {
+    ide.compressed.get  := a.io.deq.bits.compressed
+    ide.fault_upper.get := a.io.deq.bits.fault_upper
+  }
+  id_ex_next := Slot(id_issue, ide, id_bubble)
 
   // ======== redirects and flushes
   val id_taken  = if (early) id_issue && id_branch.valid else false.B
@@ -546,8 +585,8 @@ class CPU(
   id_redirect := id_taken || id_fencei
 
   fetch.io.redirect.valid := flush.io.flushIfId || id_redirect
-  // oldest stage wins
-  fetch.io.redirect.bits := MuxCase(
+  // oldest stage wins (a def: a val would put a new name into the circuit without 16-bit instructions)
+  def redirect_pc: UInt = MuxCase(
     id_target,
     Seq(
       trap        -> csr.io.trap.handler_pc,
@@ -555,6 +594,15 @@ class CPU(
       ex_redirect -> ex_target
     )
   )
+  aligner match {
+    case Some(a) =>
+      // the fetch unit asks for the word of the target, and the aligner drops the half before it
+      val target = redirect_pc
+      fetch.io.redirect.bits := Cat(target(31, 2), 0.U(2.W))
+      a.io.redirect.valid    := fetch.io.redirect.valid
+      a.io.redirect.bits     := target
+    case None => fetch.io.redirect.bits := redirect_pc
+  }
 
   // ======== the counters' view of the cycle (T3-04)
   val status = classifier.io.status
