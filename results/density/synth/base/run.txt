@@ -1,0 +1,12 @@
+model:    base (variant=Forward cext=none)
+commit:   297b6830f9742b4e35acd85d77ad49cff5a201fd
+sha256:   d4aa444eb5f2e7d762a7439b633cdef4db2996aa8fa514810784113817899fbe  SynthSoc.sv
+yosys:    Yosys 0.72+162 (git sha1 4d3a41fae, Release, Clang /usr/bin/clang++ 21.1.8)
+nextpnr:  "nextpnr-ecp5" -- Next Generation Place and Route (Version nextpnr-0.11.1-263-gf6fc8a4a)
+$ yosys -p 'read_verilog -sv SynthSoc.sv; hierarchy -check -top SynthSoc; synth_ecp5 -top SynthSoc -json soc.json'
+exit code 1 after 8 s
+/home/mediacore/ca2026-density/externals/oss-cad-suite/lib/../share/yosys/techmap.v:595: ERROR:loop variable \genblk1.genblk1.i exceeds unroll limit 4000
+
+Diagnosis only: stop before map_gates, the step that fails, and count the cells
+$ yosys -p 'read_verilog -sv SynthSoc.sv; hierarchy -check -top SynthSoc; synth_ecp5 -top SynthSoc -run begin:map_gates; stat' > memory-stat.log
+exit code 0
