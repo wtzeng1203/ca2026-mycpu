@@ -86,13 +86,15 @@ object T4 {
   def run(c: SimTop, source: String, exit: Int = 0): CoSimResult =
     T3.check(c, asm(T3.frame(source)), exit, newModel = model)
 
-  /** The random programs of VER-05 with M and CSR instructions, assembled once for every spec. */
-  private val randomImages                = scala.collection.concurrent.TrieMap.empty[Long, MemImage]
-  def randomProgram(seed: Long): MemImage =
-    randomImages.getOrElseUpdate(seed, asm(RandomProgramX(seed, m = true, csr = true)))
+  /** The random programs of VER-05 with M and CSR instructions and those of `cext`, assembled once
+    * for every spec.
+    */
+  private val randomImages = scala.collection.concurrent.TrieMap.empty[(Long, Cext), MemImage]
+  def randomProgram(seed: Long, cext: Cext = T4.cext): MemImage =
+    randomImages.getOrElseUpdate((seed, cext), asm(RandomProgramX(seed, m = true, csr = true, cext = cext)))
 
   /** Runs the C programs `names` (their `rv32im_zicsr` builds unless `arch` says otherwise) and the
-    * random programs of `seeds` on `c` against the golden model (`newModel`, T4's by default); fails on the first difference or
+    * random programs of `seeds` (with `cext`) on `c` against the golden model (`newModel`, T4's by default); fails on the first difference or
     * an unexpected exit code. Returns the results of the C programs, by name.
     */
   def programs(
@@ -101,7 +103,8 @@ object T4 {
       seeds: Seq[Int],
       arch: String = "rv32im_zicsr",
       maxCycles: Int = 1500000,
-      newModel: IssSample => Iss = model
+      newModel: IssSample => Iss = model,
+      cext: Cext = T4.cext
   ): Seq[(String, CoSimResult)] = {
     val results = for (name <- names) yield {
       T3.clear(c)
@@ -111,7 +114,7 @@ object T4 {
       name -> result
     }
     for (seed <- seeds) {
-      val result = CoSim2.check(c, randomProgram(seed.toLong), newModel)
+      val result = CoSim2.check(c, randomProgram(seed.toLong, cext), newModel)
       result.mismatch.foreach(m => fail(s"seed $seed: $m"))
       assert(result.exit.contains(0), s"seed $seed: exit ${result.exit}")
     }

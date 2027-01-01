@@ -27,7 +27,7 @@ class SocSpec extends AnyFlatSpec with ChiselSim {
     * (`T4.programs` with the SoC's golden model); returns the cycles of the C programs.
     */
   private def programs(c: Soc, names: Seq[String], seeds: Range, arch: String = "rv32im_zicsr"): Long = {
-    val results = T4.programs(c, names, seeds, arch, newModel = T5.defaultModel)
+    val results = T4.programs(c, names, seeds, arch, newModel = T5.defaultModel, cext = T5.cext)
     for ((name, r) <- results) info(s"$name ($arch): ${r.records} records in ${r.cycles} cycles")
     results.map(_._2.cycles.toLong).sum
   }
