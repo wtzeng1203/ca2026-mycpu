@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+# Tests per ACT4 suite at the riscv-arch-test commit of tests/act4/VERSION,
+# with mycpu-c.yaml and EXCLUDED as they are. Measured, not estimated:
+# `make -C tests/act4 elfs TASK=5 CORE=mycpu-c`, then `expected-count` with the
+# same variables, rewrites the lines below and keeps these comments.
+# The Zcb suite includes c.mul (ZcbZmmul).
+ExceptionsSm 4
+ExceptionsZc 1
+I 39
+InterruptsSm 7
+M 8
+Sm 28
+Zca 26
+Zcb 8
+Zicntr 2
+Zicsr 6
+Zifencei 1
+Zihpm 2
+Zmmul 4

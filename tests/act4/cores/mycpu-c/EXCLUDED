@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+# ACT4 test groups (suite names, as in EXPECTED_COUNT) that tests/act4/Makefile
+# passes to the generator as EXCLUDE_EXTENSIONS, one per line, each with its
+# reason after a '#':
+#   <suite>  # <why the core cannot or need not pass it>
+#
+# None is excluded.
