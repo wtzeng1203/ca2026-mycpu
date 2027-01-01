@@ -1,0 +1,35 @@
+{
+ "schema": 2,
+ "student": "Q36151320",
+ "email": "a0982121970@gmail.com",
+ "head": "09ac04a1eaa575909125212f8978202fc006baad",
+ "base": "71004e7967716b1eabf9d286e97608a5732a8aa1",
+ "upstream": "2fa9cfd9968dbf0dc6e327660d382062180373a6",
+ "files": [
+  "4-pipeline/src/main/scala/mycpu/pipeline/Aligner.scala",
+  "4-pipeline/src/main/scala/mycpu/pipeline/CPU.scala",
+  "4-pipeline/src/main/scala/mycpu/pipeline/Fetch.scala",
+  "4-pipeline/src/main/scala/mycpu/pipeline/Probes.scala",
+  "4-pipeline/src/main/scala/mycpu/pipeline/Rvc.scala"
+ ],
+ "change_sha256": "f0a442b29d36a7bcc19a01af793bb8e9def71b86df9c60dfb50aecd62ad39303",
+ "questions": [
+  {
+   "file": "4-pipeline/src/main/scala/mycpu/pipeline/CPU.scala",
+   "line": 218,
+   "exercise": null,
+   "quote": "      Mux(a.io.deq.bits.compressed, rvc.io.inst, a.io.deq.bits.inst)",
+   "prompt": "Give one input for which this line matters and the value it produces then. Which test or program of the task fails if the line is wrong, and how?",
+   "answer": "For c.addi x5, 1, compressed is true, so the Mux selects 0x00128293, which is addi x5, x5, 1. Selecting the raw instruction instead would cause RvcTrapSpec to fail because legal compressed instructions would trigger an illegal instruction trap."
+  },
+  {
+   "file": "4-pipeline/src/main/scala/mycpu/pipeline/Fetch.scala",
+   "line": 52,
+   "exercise": null,
+   "quote": "class Fetch(resetPc: Long, depth: Int, ialign16: Boolean = false) extends Module {",
+   "prompt": "What does this line decide, and in which clock cycle does its value matter? Name a signal that reads it.",
+   "answer": "The ialign16 parameter decides whether to include the fetch address check during elaboration. It is not a runtime signal. The assertion checks whether req.bits.addr equals last + 4 when req.fire and asked are both true."
+  }
+ ],
+ "answered_at": "2027-01-02T06:34:15+0800"
+}
