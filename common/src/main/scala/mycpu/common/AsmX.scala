@@ -85,6 +85,25 @@ object Csr {
   def name(addr: Int): String = names.getOrElse(addr, f"0x$addr%03x")
 }
 
+/** A 16-bit instruction (docs/rvc/rules.md).
+  *   - `cext`: the first value of `CEXT` whose core executes it;
+  *   - `ops`: what it does, as 32-bit instructions. One for Zca and Zcb; for Zcmp its
+  *     micro-operations, in order;
+  *   - `args`: its operands as text. A jump or branch leaves out its offset, which is `ops.head.imm`.
+  */
+case class Inst16(name: String, args: Seq[String], cext: Cext, ops: Seq[Inst]) {
+
+  /** Whether it is a `cm.*` instruction, which retires as a sequence of micro-operations. */
+  def sequence: Boolean = cext == Cext.Zcmp
+
+  /** Whether a core with `core` executes it; else it is an illegal instruction there. */
+  def executes(core: Cext): Boolean = cext match {
+    case Cext.Zcmp => core.zcmp
+    case Cext.Zcb  => core.zcb
+    case _         => core.c
+  }
+}
+
 /** The instructions this repository adds to the bootcamp's RV32I assembler (`riscv.Asm`, which
   * cannot be extended): the M extension, Zicsr, `mret`, `wfi` and `fence.i`. `AsmX` rewrites each
   * of them into a `.word` and passes the rest of the source to `riscv.Asm` unchanged, so labels,
@@ -159,6 +178,181 @@ object AsmX {
       s"${i.name} ${Reg.names(i.rd)}, ${Csr.name(i.imm)}, ${i.rs1}"
     case Some(i) if isCsr(i.name) => s"${i.name} ${Reg.names(i.rd)}, ${Csr.name(i.imm)}, ${Reg.names(i.rs1)}"
     case Some(i)                  => i.name
+  }
+
+  // ---- 16-bit instructions (docs/rvc/rules.md)
+
+  /** Whether `half` is a 16-bit instruction, and not the first half of a 32-bit one. */
+  def is16(half: Long): Boolean = (half & 3) != 3
+
+  /** The word of `i`, an instruction of RV32I or M. */
+  def encode(i: Inst): Long = if (isM(i.name)) encodeM(i.name, i.rd, i.rs1, i.rs2) else Rv32i.encode(i)
+
+  /** The x-number of `s<n>`, for n from 0 to 11. */
+  private def savedReg(n: Int): Int = if (n < 2) 8 + n else 16 + n
+
+  /** The 16-bit instruction `half`, or None if no `CEXT` executes it: reserved, custom, illegal, one
+    * that needs Zbb, or the first half of a 32-bit instruction.
+    */
+  def decode16(half: Long): Option[Inst16] = {
+    val h                   = (half & 0xffff).toInt
+    def f(hi: Int, lo: Int) = bits(h, hi, lo)
+    def b(n: Int)           = bits(h, n, n)
+    def r(n: Int)           = Reg.names(n)
+
+    val rd   = f(11, 7)    // also rs1
+    val rs2  = f(6, 2)
+    val rdP  = 8 + f(9, 7) // rd' or rs1' (x8 to x15)
+    val rs2P = 8 + f(4, 2) // rs2', or rd' of a load
+    val imm6 = Rv32i.signExtend(b(12) << 5 | rs2, 6)
+
+    def make(cext: Cext, name: String, args: Seq[Any], op: Inst) =
+      Some(Inst16(name, args.map(_.toString), cext, Seq(op)))
+    def zca(name: String, args: Any*)(op: Inst) = make(Cext.C, name, args, op)
+    def zcb(name: String, args: Any*)(op: Inst) = make(Cext.Zcb, name, args, op)
+    // a load or store of rs2P at rs1' + uimm
+    def memory(cext: Cext, op: String, uimm: Int) = {
+      val inst =
+        if (op.startsWith("s")) Inst(op, rs1 = rdP, rs2 = rs2P, imm = uimm) else Inst(op, rs2P, rdP, imm = uimm)
+      make(cext, s"c.$op", Seq(r(rs2P), s"$uimm(${r(rdP)})"), inst)
+    }
+    def word = b(5) << 6 | f(12, 10) << 3 | b(6) << 2 // the offset of c.lw and c.sw
+    def byte = b(5) << 1 | b(6)                       // of c.lbu and c.sb
+    def jump = Rv32i.signExtend(
+      b(12) << 11 | b(8) << 10 | f(10, 9) << 8 | b(6) << 7 | b(7) << 6 | b(2) << 5 | b(11) << 4 | f(5, 3) << 1,
+      12
+    )
+    def branch = Rv32i.signExtend(b(12) << 8 | f(6, 5) << 6 | b(2) << 5 | f(11, 10) << 3 | f(4, 3) << 1, 9)
+
+    // a shift by immediate of register d; shamt[5] = 1 is custom, and shamt 0 is a hint
+    def shift(op: String, d: Int) =
+      if (b(12) == 1) None
+      else if (rs2 == 0) zca(s"c.${op}64", r(d))(Inst(op, d, d))
+      else zca(s"c.$op", r(d), s"0x${rs2.toHexString}")(Inst(op, d, d, imm = rs2))
+
+    (f(1, 0), f(15, 13)) match {
+      case (0, 0) =>
+        val uimm = f(10, 7) << 6 | f(12, 11) << 4 | b(5) << 3 | b(6) << 2
+        if (uimm == 0) None else zca("c.addi4spn", r(rs2P), "sp", uimm)(Inst("addi", rs2P, 2, imm = uimm))
+      case (0, 2) => memory(Cext.C, "lw", word)
+      case (0, 6) => memory(Cext.C, "sw", word)
+      case (0, 4) =>
+        f(12, 10) match {
+          case 0              => memory(Cext.Zcb, "lbu", byte)
+          case 1 if b(6) == 0 => memory(Cext.Zcb, "lhu", b(5) << 1)
+          case 1              => memory(Cext.Zcb, "lh", b(5) << 1)
+          case 2              => memory(Cext.Zcb, "sb", byte)
+          case 3 if b(6) == 0 => memory(Cext.Zcb, "sh", b(5) << 1)
+          case _              => None
+        }
+
+      case (1, 0) if rd == 0 && imm6 == 0 => zca("c.nop")(Inst("addi"))
+      case (1, 0) if rd == 0              => zca("c.nop", imm6)(Inst("addi", imm = imm6))
+      case (1, 0)                         => zca("c.addi", r(rd), imm6)(Inst("addi", rd, rd, imm = imm6))
+      case (1, 1)                         => zca("c.jal")(Inst("jal", 1, imm = jump))
+      case (1, 2)                         => zca("c.li", r(rd), imm6)(Inst("addi", rd, imm = imm6))
+      case (1, 3) if imm6 == 0            => None
+      case (1, 3) if rd == 2              =>
+        val imm = Rv32i.signExtend(b(12) << 9 | f(4, 3) << 7 | b(5) << 6 | b(2) << 5 | b(6) << 4, 10)
+        zca("c.addi16sp", "sp", imm)(Inst("addi", 2, 2, imm = imm))
+      case (1, 3) => zca("c.lui", r(rd), s"0x${(imm6 & 0xfffff).toHexString}")(Inst("lui", rd, imm = imm6 << 12))
+      case (1, 4) =>
+        def alu(op: String) = zca(s"c.$op", r(rdP), r(rs2P))(Inst(op, rdP, rdP, rs2P))
+        (f(11, 10), b(12), f(6, 5)) match {
+          case (0, _, _) => shift("srli", rdP)
+          case (1, _, _) => shift("srai", rdP)
+          case (2, _, _) => zca("c.andi", r(rdP), imm6)(Inst("andi", rdP, rdP, imm = imm6))
+          case (3, 0, 0) => alu("sub")
+          case (3, 0, 1) => alu("xor")
+          case (3, 0, 2) => alu("or")
+          case (3, 0, 3) => alu("and")
+          case (3, 1, 2) => zcb("c.mul", r(rdP), r(rs2P))(Inst("mul", rdP, rdP, rs2P))
+          case (3, 1, 3) =>
+            f(4, 2) match {
+              case 0 => zcb("c.zext.b", r(rdP))(Inst("andi", rdP, rdP, imm = 255))
+              case 5 => zcb("c.not", r(rdP))(Inst("xori", rdP, rdP, imm = -1))
+              case _ => None // three need Zbb, c.zext.w is RV64, two are reserved
+            }
+          case _ => None // c.subw and c.addw are RV64
+        }
+      case (1, 5) => zca("c.j")(Inst("jal", imm = jump))
+      case (1, 6) => zca("c.beqz", r(rdP))(Inst("beq", rs1 = rdP, imm = branch))
+      case (1, 7) => zca("c.bnez", r(rdP))(Inst("bne", rs1 = rdP, imm = branch))
+
+      case (2, 0)            => shift("slli", rd)
+      case (2, 2) if rd != 0 =>
+        val uimm = f(3, 2) << 6 | b(12) << 5 | f(6, 4) << 2
+        zca("c.lwsp", r(rd), s"$uimm(sp)")(Inst("lw", rd, 2, imm = uimm))
+      case (2, 4) =>
+        (b(12), rd, rs2) match {
+          case (0, 0, 0) => None
+          case (0, _, 0) => zca("c.jr", r(rd))(Inst("jalr", 0, rd))
+          case (0, _, _) => zca("c.mv", r(rd), r(rs2))(Inst("add", rd, 0, rs2))
+          case (1, 0, 0) => zca("c.ebreak")(Inst("ebreak"))
+          case (1, _, 0) => zca("c.jalr", r(rd))(Inst("jalr", 1, rd))
+          case _         => zca("c.add", r(rd), r(rs2))(Inst("add", rd, rd, rs2))
+        }
+      case (2, 5) => decodeZcmp(h)
+      case (2, 6) =>
+        val uimm = f(8, 7) << 6 | f(12, 9) << 2
+        zca("c.swsp", r(rs2), s"$uimm(sp)")(Inst("sw", rs1 = 2, rs2 = rs2, imm = uimm))
+      case _ => None // floating-point loads and stores, c.lwsp to x0, and long
+    }
+  }
+
+  /** The `cm.*` instruction `h`, with its micro-operations by rules Z1 to Z8. */
+  private def decodeZcmp(h: Int): Option[Inst16] = {
+    def move(name: String)(ops: (Int, Int) => Seq[Inst]) = {
+      val (r1, r2) = (savedReg(bits(h, 9, 7)), savedReg(bits(h, 4, 2)))
+      Some(Inst16(name, Seq(Reg.names(r1), Reg.names(r2)), Cext.Zcmp, ops(r1, r2)))
+    }
+    def copy(rd: Int, rs1: Int) = Inst("addi", rd, rs1)
+    def frame(name: String)     = {
+      val rlist = bits(h, 7, 4)
+      if (rlist < 4) None
+      else {
+        val saved  = if (rlist == 15) 12 else rlist - 4 // how many s registers
+        val adjust = (4 * (saved + 1) + 15) / 16 * 16 + 16 * bits(h, 3, 2)
+        // the s registers from the highest down, then ra, each 4 bytes below the one before it
+        val slots = ((saved - 1 to 0 by -1).map(savedReg) :+ 1).zipWithIndex.map { case (r, i) => (r, -4 * (i + 1)) }
+        val ops   =
+          if (name == "cm.push")
+            slots.map { case (r, at) => Inst("sw", rs1 = 2, rs2 = r, imm = at) } :+ Inst("addi", 2, 2, imm = -adjust)
+          else {
+            val loads = (slots.last +: slots.init).map { case (r, at) => Inst("lw", r, 2, imm = adjust + at) }
+            val zero  = if (name == "cm.popretz") Seq(Inst("addi", 10)) else Nil
+            val ret   = if (name == "cm.pop") Nil else Seq(Inst("jalr", 0, 1))
+            (loads :+ Inst("addi", 2, 2, imm = adjust)) ++ zero ++ ret
+          }
+        val list = saved match {
+          case 0 => "{ra}"
+          case 1 => "{ra, s0}"
+          case n => s"{ra, s0-s${n - 1}}"
+        }
+        Some(Inst16(name, Seq(list, (if (name == "cm.push") -adjust else adjust).toString), Cext.Zcmp, ops))
+      }
+    }
+    (bits(h, 12, 8), bits(h, 6, 5)) match {
+      case (0x18, _)                                               => frame("cm.push")
+      case (0x1a, _)                                               => frame("cm.pop")
+      case (0x1c, _)                                               => frame("cm.popretz")
+      case (0x1e, _)                                               => frame("cm.popret")
+      case (k, 1) if k >> 2 == 3 && bits(h, 9, 7) != bits(h, 4, 2) =>
+        move("cm.mvsa01")((r1, r2) => Seq(copy(r1, 10), copy(r2, 11)))
+      case (k, 3) if k >> 2 == 3 => move("cm.mva01s")((r1, r2) => Seq(copy(10, r1), copy(11, r2)))
+      case _                     => None
+    }
+  }
+
+  /** `half` as assembly, as `objdump -M no-aliases` shows it but for `c.nop`, with the target of a
+    * jump computed from `pc`. A halfword that [[decode16]] does not know shows as `.2byte`.
+    */
+  def disassemble16(half: Long, pc: Long = 0): String = decode16(half).fold(f".2byte 0x${half & 0xffff}%04x") { i =>
+    val target = i.ops match {
+      case Seq(op) if Seq("jal", "beq", "bne").contains(op.name) => Seq(f"0x${(pc + op.imm) & 0xffffffffL}%x")
+      case _                                                     => Nil
+    }
+    s"${i.name} ${(i.args ++ target).mkString(", ")}".trim
   }
 
   /** The memory image of `source` assembled for `base` (see `riscv.Asm`). */

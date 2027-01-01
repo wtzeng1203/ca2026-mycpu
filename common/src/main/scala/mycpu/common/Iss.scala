@@ -170,13 +170,21 @@ trait MtimeSource {
   def mtime: Long
 }
 
+/** Which micro-operation of a `cm.*` instruction a record is: number `k` of `n`, from 1 (rule L2). */
+case class Uop(k: Int, n: Int) {
+  def last: Boolean             = k == n
+  override def toString: String = s"$k/$n"
+}
+
 /** One step of [[Iss]], in the shape of [[TrapRetire]] (same fields, same meaning, but for `mip`,
   * which is what the hardware sampled before the step and not a result of it: see
   * [[CoSimCycle]]):
   *   - an instruction that retires: as `riscv.Retire` (`rd` 0 when nothing is written), with `csr`
   *     set when it is a CSR instruction that writes its CSR;
+  *   - a micro-operation of a `cm.*` instruction: as an instruction, with `uop` set and `inst` the
+  *     instruction's 16 bits. Only the last one counts as retired, and only it leaves `pc`;
   *   - a synchronous exception: `trap` is set, `nextPc` is the handler, nothing else changed (rd 0,
-  *     no memory access), and it does not count as retired;
+  *     no memory access; also no `uop`), and it does not count as retired;
   *   - an interrupt taken before the instruction at `pc`: `trap` is set with bit 31 of the cause,
   *     `inst` is 0 (the instruction did not execute) and `nextPc` is the handler;
   *   - in the tasks without traps (T1, T2), an instruction that halts: `halt` set, `nextPc = pc`.
@@ -190,14 +198,25 @@ case class IssRetire(
     mem: Option[MemAccess] = None,
     halt: Option[Halt] = None,
     trap: Option[Trap] = None,
-    csr: Option[CsrWrite] = None
+    csr: Option[CsrWrite] = None,
+    uop: Option[Uop] = None
 ) {
 
   /** The bootcamp's record of the same step (which has no trap or CSR fields). */
   def toRetire: Retire = Retire(pc, inst, nextPc, rd, rdValue, mem, halt)
 
-  /** Whether an instruction retired: not a trap, and not an instruction that halts instead. */
-  def retired: Boolean = trap.isEmpty && halt.isEmpty
+  /** Whether an instruction retired: not a trap, not an instruction that halts instead, and not a
+    * micro-operation before the last one of its instruction.
+    */
+  def retired: Boolean = trap.isEmpty && halt.isEmpty && uop.forall(_.last)
+
+  /** The bytes of the instruction: 2 if `inst` is a 16-bit one. 0 is no instruction (an interrupt or
+    * a failed fetch), or an illegal one of either length, and counts as 4.
+    */
+  private def length: Int = if (inst != 0 && inst <= 0xffff && AsmX.is16(inst)) 2 else 4
+
+  /** The next pc if nothing jumps: a micro-operation before the last one stays at its instruction. */
+  private def following: Long = if (uop.exists(!_.last)) pc else (pc + length) & 0xffffffffL
 
   /** One line of a trace, as `riscv.Retire` prints it, with traps and CSR writes. */
   override def toString: String = {
@@ -209,10 +228,13 @@ case class IssRetire(
       },
       csr.map(c => f"${Csr.name(c.addr)} <- 0x${c.wdata}%08x"),
       trap.map(t => f"trap: mcause 0x${t.cause}%08x mtval 0x${t.tval}%08x"),
-      Option.when(halt.isEmpty && nextPc != ((pc + 4) & 0xffffffffL))(f"pc <- 0x$nextPc%08x"),
+      Option.when(halt.isEmpty && nextPc != following)(f"pc <- 0x$nextPc%08x"),
       halt.map(h => s"halt: $h")
     ).flatten
-    val text = if (trap.exists(_.interrupt)) "(interrupt)" else AsmX.disassemble(inst, pc)
+    val text =
+      if (trap.exists(_.interrupt)) "(interrupt)"
+      else if (length == 2) AsmX.disassemble16(inst, pc) + uop.fold("")(u => s" [$u]")
+      else AsmX.disassemble(inst, pc)
     f"$pc%08x  $inst%08x  $text%-24s ${effects.mkString(", ")}".trim
   }
 }
@@ -245,7 +267,8 @@ object IssRetire {
       } ++
       field("halt", core.halt.getOrElse("none"), model.halt.getOrElse("none")) ++
       group("trap", core.trap, model.trap)(t => Seq("cause" -> hex(t.cause), "tval" -> hex(t.tval))) ++
-      group("csr", core.csr, model.csr)(c => Seq("addr" -> f"0x${c.addr}%03x", "wdata" -> hex(c.wdata)))
+      group("csr", core.csr, model.csr)(c => Seq("addr" -> f"0x${c.addr}%03x", "wdata" -> hex(c.wdata))) ++
+      field("uop", core.uop.getOrElse("none"), model.uop.getOrElse("none"))
   }
 }
 
@@ -261,7 +284,9 @@ object IssRetire {
   *     (`mycpu.csrtrap.IssCsr`). A model with `zicsr` and without them throws at its first step
   *     (the counters count in every step);
   *   - `zifencei`: `fence.i` (a no-op: the model has no caches);
-  *   - `mtvecReset`: the reset value of `mtvec` (T3-02).
+  *   - `mtvecReset`: the reset value of `mtvec` (T3-02);
+  *   - `cext`: the compressed extensions (docs/rvc/rules.md). With Zca an instruction may start at
+  *     any even address, so a jump cannot be misaligned, `mepc` keeps bit 1 and `misa` shows C.
   */
 case class IssConfig(
     m: Boolean = false,
@@ -269,8 +294,10 @@ case class IssConfig(
     zifencei: Boolean = true,
     mtvecReset: Long = MemMap.ramBase,
     mulDiv: Option[IssConfig.MulDiv] = None,
-    machine: Option[IssMachine] = None
+    machine: Option[IssMachine] = None,
+    cext: Cext = Cext.Off
 ) {
+  require(m || !cext.zcb, "Zcb has c.mul, but the M extension is off (m = false)")
   require(m || mulDiv.isEmpty, "mulDiv is given, but the M extension is off (m = false)")
   require(zicsr || machine.isEmpty, "machine is given, but Zicsr is off (zicsr = false)")
 
@@ -583,6 +610,11 @@ class Iss(
   private val simCtrl               = models.collectFirst { case s: SimCtrlModel => s } // where the program exits
   private val clint                 = models.collectFirst { case c: MtimeSource => c }  // what `time` reads
 
+  // the `cm.*` instruction that is executing, with its 16 bits, and how many of its micro-operations
+  // are done. It is fetched once: a push may overwrite its own code
+  private var sequence: Option[(Inst16, Long)] = None
+  private var uopsDone                         = 0
+
   // machine-mode state (T3), and its rules, which the configuration supplies (see IssMachine)
   private val st                       = new MachineState(config.mtvecReset)
   private var ownTime                  = 0L // what `time` reads without a CLINT
@@ -639,6 +671,7 @@ class Iss(
       ram((addr - base).toInt) = b
     }
     _pc = rom.fold(image.entry)(_.base)
+    sequence = None
     this
   }
 
@@ -672,9 +705,12 @@ class Iss(
   private def romRead(addr: Long, bytes: Int): Option[Long] =
     rom.filter(_.contains(addr, bytes)).map(_.read(addr, bytes))
 
-  /** The instruction word at `pc`, if the RAM or the ROM holds it. */
-  private def instructionAt(pc: Long): Option[Long] =
-    if (inRam(pc, 4)) Some(bytesAt(pc, 4)) else romRead(pc, 4)
+  /** The instruction word at `pc`, if the RAM or the ROM holds it, and the halfword at `pc`. */
+  private def instructionAt(pc: Long): Option[Long] = fetch(pc, 4)
+  private def halfAt(pc: Long): Option[Long]        = fetch(pc, 2)
+
+  private def fetch(pc: Long, bytes: Int): Option[Long] =
+    if (inRam(pc, bytes)) Some(bytesAt(pc, bytes)) else romRead(pc, bytes)
 
   private def load(addr: Long, bytes: Int): Long = device(addr, bytes) match {
     case None    => romRead(addr, bytes).getOrElse(bytesAt(addr, bytes))
@@ -722,12 +758,16 @@ class Iss(
     case _                      => 0
   }
 
+  /** `misa`: RV32, I, and as configured M and C. Zcb and Zcmp have no bit in it. */
+  private val misa: Long =
+    (1L << 30) | (1L << 8) | (if (config.m) 1L << 12 else 0) | (if (config.cext.c) 1L << 2 else 0)
+
   /** The value of CSR `addr` as the model holds it (`mip` as the hart sees it; no side effect). */
   def csr(addr: Int): Long = {
     require(csrExists(addr), f"no CSR 0x$addr%03x")
     addr match {
       case Csr.Mstatus       => (if (st.mstatusMie) 1L << 3 else 0) | (if (st.mstatusMpie) 1L << 7 else 0) | (3L << 11)
-      case Csr.Misa          => (1L << 30) | (1L << 8) | (if (config.m) 1L << 12 else 0)
+      case Csr.Misa          => misa
       case Csr.Mie           => st.mie
       case Csr.Mtvec         => st.mtvecBase | st.mtvecMode
       case Csr.Mscratch      => st.mscratch
@@ -759,7 +799,7 @@ class Iss(
       case Csr.Mie           => st.mie = v & Trap.pendingMask
       case Csr.Mtvec         => st.mtvecBase = v & ~3L; if ((v & 3) < 2) st.mtvecMode = v & 3
       case Csr.Mscratch      => st.mscratch = v
-      case Csr.Mepc          => st.mepc = v & ~3L
+      case Csr.Mepc          => st.mepc = v & (if (config.cext.c) ~1L else ~3L)
       case Csr.Mcause        => if (Trap.legalCause(v)) st.mcause = v
       case Csr.Mtval         => st.mtval = v
       case Csr.Mcountinhibit => st.mcountinhibit = v & Counters.inhibitMask
@@ -821,6 +861,12 @@ class Iss(
     }
   )
 
+  private val decoded16 = mutable.HashMap[Long, Option[Inst16]]()
+
+  /** The 16-bit instruction `half`, if this core executes it. */
+  private def decode16(half: Long): Option[Inst16] =
+    decoded16.getOrElseUpdate(half, AsmX.decode16(half).filter(_.executes(config.cext)))
+
   /** Lets `n` clock cycles pass: the devices count them, and `mcycle` if asked. */
   private def elapse(n: Long, countCycle: Boolean): Unit = {
     if (countCycle) st.mcycle += n
@@ -828,15 +874,20 @@ class Iss(
     for (m <- models) m.elapse(n)
   }
 
-  /** Takes the interrupt that is due at `pc`, or else executes the instruction there. The program
-    * must not have ended; alone, the model must not be `asleep` either.
+  /** Takes the interrupt that is due at `pc`, or else executes the instruction there, or one
+    * micro-operation of it if it is a `cm.*`. Once the first one is done, no interrupt is taken
+    * until the last one is, or one traps (rules I1 and I8). The program must not have ended; alone,
+    * the model must not be `asleep` either.
     */
   def step(): IssRetire = {
     require(!ended, s"the program has ended (${_halted.getOrElse(s"exit ${exit.get}")})")
     wroteCycle = false
     wroteInstret = false
     val inhibit = st.mcountinhibit // the value before the step: IssMachine.counts decides with it
-    val r       = interrupt().getOrElse(fetchAndExecute())
+    val r       = sequence match {
+      case Some((i, half)) => microOperation(_pc, half, i)
+      case None            => interrupt().getOrElse(fetchAndExecute())
+    }
     // the model counts one cycle per step (without Zicsr, nothing can read or change the counters)
     val (cycle, instret) =
       if (config.zicsr) machine.counts(inhibit, r.retired, wroteCycle, wroteInstret) else (true, r.retired)
@@ -864,18 +915,72 @@ class Iss(
   /** The steps until one of the model's devices raises an enabled interrupt, if one will. */
   private def deviceWake: Option[Long] = models.flatMap(_.wakeIn(st.mie)).minOption
 
-  private def fetchAndExecute(): IssRetire = instructionAt(_pc) match {
-    case None       => except(_pc, 0, Trap.InstAccessFault, _pc)
-    case Some(word) =>
-      decode(word) match {
-        case None    => except(_pc, word, Trap.Illegal, word)
-        case Some(i) => execute(_pc, word, i)
+  private def fetchAndExecute(): IssRetire =
+    if (config.cext.c) fetchHalves()
+    else
+      instructionAt(_pc) match {
+        case None       => except(_pc, 0, Trap.InstAccessFault, _pc)
+        case Some(word) => execute32(_pc, word)
       }
+
+  /** With Zca: the first halfword says how long the instruction is, and the second one is read only
+    * if it is needed. Each is checked by itself (rules B1 to B3), and `mtval` is the address of the
+    * one that failed.
+    */
+  private def fetchHalves(): IssRetire = {
+    val pc = _pc
+    halfAt(pc) match {
+      case None                        => except(pc, 0, Trap.InstAccessFault, pc)
+      case Some(low) if AsmX.is16(low) => execute16(pc, low)
+      case Some(low)                   =>
+        val second = u32(pc + 2)
+        halfAt(second) match {
+          case None       => except(pc, 0, Trap.InstAccessFault, second)
+          case Some(high) => execute32(pc, high << 16 | low)
+        }
+    }
   }
 
-  private def execute(pc: Long, word: Long, i: Inst): IssRetire = {
-    val a = x(i.rs1)
-    val b = x(i.rs2)
+  private def execute32(pc: Long, word: Long): IssRetire = decode(word) match {
+    case None    => except(pc, word, Trap.Illegal, word)
+    case Some(i) => execute(pc, word, i, length = 4)
+  }
+
+  private def execute16(pc: Long, half: Long): IssRetire = decode16(half) match {
+    case None                  => except(pc, half, Trap.Illegal, half)
+    case Some(i) if i.sequence =>
+      uopsDone = 0
+      sequence = Some((i, half))
+      microOperation(pc, half, i)
+    case Some(i) => execute(pc, half, i.ops.head, length = 2)
+  }
+
+  /** Executes the next micro-operation of `i`, the `cm.*` instruction `half` at `pc`. All but the last
+    * one stay at `pc`. One that traps ends the sequence, so the handler returns to its start: the
+    * loads and stores before it have taken effect, but `sp`, `a0` and the pc are as they were (rules
+    * Z9 to Z11). The record of the trap has no `uop` (rule L7).
+    */
+  private def microOperation(pc: Long, half: Long, i: Inst16): IssRetire = {
+    val uop = Uop(uopsDone + 1, i.ops.size)
+    val r   = execute(pc, half, i.ops(uopsDone), length = if (uop.last) 2 else 0)
+    if (r.trap.isDefined || r.halt.isDefined) {
+      sequence = None
+      r
+    } else {
+      uopsDone += 1
+      if (uop.last) sequence = None
+      r.copy(uop = Some(uop))
+    }
+  }
+
+  /** Executes `i`, which is `word` itself or what the 16-bit instruction `word` expands to. `length`
+    * is the bytes that it takes: the next instruction is there, and a link register gets its address.
+    * It is 0 for a micro-operation that is not the last one, which stays at `pc`.
+    */
+  private def execute(pc: Long, word: Long, i: Inst, length: Int): IssRetire = {
+    val following = pc + length
+    val a         = x(i.rs1)
+    val b         = x(i.rs2)
     // branches and stores have no rd field (decode gives 0), so they write nothing either
     def retire(next: Long, value: Long = 0, mem: Option[MemAccess] = None, csr: Option[CsrWrite] = None) = {
       if (i.rd != 0) x(i.rd) = value.toInt
@@ -883,10 +988,12 @@ class Iss(
       IssRetire(pc, word, _pc, i.rd, if (i.rd == 0) 0 else u32(value), mem, csr = csr)
     }
     // an instruction without a destination register (the rd field of fence is reserved)
-    def advance(next: Long = pc + 4) = { _pc = u32(next); IssRetire(pc, word, _pc) }
+    def advance(next: Long = following) = { _pc = u32(next); IssRetire(pc, word, _pc) }
     // a jump or a taken branch; it traps (or halts) without writing its link register if the target is misaligned
+    // (a target is always even, so with Zca it never is)
     def jump(target: Long) =
-      if (target % 4 != 0) except(pc, word, Trap.InstMisaligned, target) else retire(target, pc + 4)
+      if (target % 4 != 0 && !config.cext.c) except(pc, word, Trap.InstMisaligned, target)
+      else retire(target, following)
     // a misaligned address outranks an access fault (T3-02, as the bootcamp's cores check them)
     def access(addr: Long, bytes: Int, write: Boolean)(body: => IssRetire) =
       if (addr % bytes != 0) except(pc, word, if (write) Trap.StoreMisaligned else Trap.LoadMisaligned, addr)
@@ -897,22 +1004,22 @@ class Iss(
     lazy val bytes = IsaSim.width(i.name)
 
     i.name match {
-      case "lui"                                           => retire(pc + 4, i.imm)
-      case "auipc"                                         => retire(pc + 4, pc + i.imm)
+      case "lui"                                           => retire(following, i.imm)
+      case "auipc"                                         => retire(following, pc + i.imm)
       case "jal"                                           => jump(u32(pc + i.imm))
       case "jalr"                                          => jump(addr & ~1L)
       case "beq" | "bne" | "blt" | "bge" | "bltu" | "bgeu" =>
-        if (IsaSim.taken(i.name, a, b)) jump(u32(pc + i.imm)) else retire(pc + 4)
+        if (IsaSim.taken(i.name, a, b)) jump(u32(pc + i.imm)) else retire(following)
       case "lb" | "lh" | "lw" | "lbu" | "lhu" =>
         access(addr, bytes, write = false) {
           val raw = load(addr, bytes)
-          retire(pc + 4, IsaSim.loadValue(i.name, raw), Some(MemAccess(addr, write = false, bytes, raw)))
+          retire(following, IsaSim.loadValue(i.name, raw), Some(MemAccess(addr, write = false, bytes, raw)))
         }
       case "sb" | "sh" | "sw" =>
         access(addr, bytes, write = true) {
           val data = lowBytes(u32(b), bytes)
           store(addr, bytes, data)
-          retire(pc + 4, mem = Some(MemAccess(addr, write = true, bytes, data)))
+          retire(following, mem = Some(MemAccess(addr, write = true, bytes, data)))
         }
       // one in-order hart without caches: nothing to order
       case "fence" | "fence.i" => advance()
@@ -920,7 +1027,7 @@ class Iss(
       case "ebreak"            => except(pc, word, Trap.Breakpoint, pc)
       case "mret"              => advance(machine.trapReturn(st))
       case "wfi"               =>
-        // T3-02: a stall until an enabled interrupt is pending, then pc + 4 (the interrupt is taken
+        // T3-02: a stall until an enabled interrupt is pending, then the next instruction (the interrupt is taken
         // before the next instruction if mstatus.MIE is set)
         if ((mip & st.mie) == 0)
           elapse(
@@ -928,10 +1035,11 @@ class Iss(
             countCycle = machine.counts(st.mcountinhibit, false, false, false)._1
           )
         advance()
-      case name if AsmX.isCsr(name)     => csrInstruction(pc, word, i, (v, c) => retire(pc + 4, v, csr = c))
-      case name if AsmX.isM(name)       => retire(pc + 4, mulDiv(name, a, b))
-      case name if Rv32i.isAluImm(name) => retire(pc + 4, IsaSim.alu(name.filterNot(_ == 'i'), a, i.imm)) // addi -> add
-      case name                         => retire(pc + 4, IsaSim.alu(name, a, b))
+      case name if AsmX.isCsr(name)     => csrInstruction(pc, word, i, (v, c) => retire(following, v, csr = c))
+      case name if AsmX.isM(name)       => retire(following, mulDiv(name, a, b))
+      case name if Rv32i.isAluImm(name) =>
+        retire(following, IsaSim.alu(name.filterNot(_ == 'i'), a, i.imm)) // addi -> add
+      case name => retire(following, IsaSim.alu(name, a, b))
     }
   }
 
