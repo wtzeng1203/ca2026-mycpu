@@ -52,3 +52,19 @@ those of `results/density/base-bench-w1.csv`.
 
 No ratio is above 1.3, so the instruction counts alone do not predict a miss of
 T-DENSE.
+
+## Synthesis
+
+OSS CAD Suite `2026-12-31`, in `externals/oss-cad-suite`. It stays the same for
+every synthesis result. The device is an LFE5U-85 in a CABGA381 package.
+
+```
+$ sha256sum oss-cad-suite-linux-x64-20261231.tgz
+2c4bf79b845b1b8b53762ab16326ba1833221b7d169df0c3a58999d9340d9d23  oss-cad-suite-linux-x64-20261231.tgz
+
+$ yosys -V
+Yosys 0.72+162 (git sha1 4d3a41fae, Release, Clang /usr/bin/clang++ 21.1.8)
+
+$ nextpnr-ecp5 --version
+"nextpnr-ecp5" -- Next Generation Place and Route (Version nextpnr-0.11.1-263-gf6fc8a4a)
+```

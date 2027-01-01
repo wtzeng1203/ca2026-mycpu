@@ -12,3 +12,4 @@ expected.txt whitespace=-blank-at-eof,-trailing-space
 /handout/img/*.png binary
 /web/examples/**/uart.bin binary
 /results/density/*.sv whitespace=-blank-at-eof
+/results/density/synth/** whitespace=-blank-at-eof,-trailing-space,-space-before-tab
