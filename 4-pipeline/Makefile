@@ -9,6 +9,8 @@
 #                           programs per variant, default 500)
 #   make cosim-random       VER-05 alone: the random programs on each variant against the golden model
 #                           (SEEDS=<n> from SEED_FIRST=<first>, COSIM_VARIANTS=<variants>)
+#   make rvc-test           the specs of the compressed extensions (docs/rvc/): the decode table and the
+#                           golden model so far
 #   make verilator          emit SimTop.sv and build the Verilator model into build/t4-<variant>/
 #   make sim ELF=<file>     run a program on the model (SIM_ARGS="+retire-log=... +trace=...")
 #   make test-programs      every MANIFEST program up to T4 (user and privileged) against its expected output
@@ -127,6 +129,17 @@ include ../sim/task.mk
 
 # The specs that run on one variant (RiscvTestsSpec with a mutant) take it from the environment.
 test-riscv-tests: export VARIANT := $(VARIANT)
+
+# The compressed extensions. Every spec of them belongs in one of these lists.
+RVC_COMMON_SPECS := Decode16Spec RetireLogSpec
+RVC_SPECS        := IssRvcSpec RetireLogUopSpec
+
+.PHONY: rvc-test
+rvc-test: check-bootcamp
+	$(ROOT)/scripts/density/rvc_table.py --check
+	cd $(ROOT) && $(SBT) -batch -Dmycpu.build=$(BUILD) \
+	    "common/testOnly $(addprefix mycpu.common.,$(RVC_COMMON_SPECS))" \
+	    "$(TASK_PROJECT)/testOnly $(addprefix $(TASK_PACKAGE).,$(RVC_SPECS))"
 
 # ACT4 (VER-03): the ELFs of T3's configuration (tests/act4 maps TASK=4 to cores/mycpu-t3: the ISA,
 # the memory map and the macros are T3's), run on this model; the results go to

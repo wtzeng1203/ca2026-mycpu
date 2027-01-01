@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The bundle's retire records, printed as the retire log prints them
-// (version 2, sim/main.cpp): a record line per retired instruction and an
-// `idle <n>` line for n cycles in a row without one. The rows around the
+// (version 3, sim/main.cpp): a record line per retired instruction, or per
+// micro-operation of a cm.* instruction (uop=<k>/<n>), and an `idle <n>` line for n cycles in a row without one. The rows around the
 // cursor are shown; selecting a row moves the cursor to its cycle.
 
 import { clear, h } from "../lib/dom.js";

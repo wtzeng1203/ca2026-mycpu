@@ -350,7 +350,9 @@ object CoSim2 {
       ),
       halt = haltOf(r.halt.peek().litValue),
       trap = Option.when(bool(r.trap))(Trap(long(r.cause), long(r.tval))),
-      csr = Option.when(bool(r.csr.valid))(CsrWrite(long(r.csr.bits.addr).toInt, long(r.csr.bits.wdata)))
+      csr = Option.when(bool(r.csr.valid))(CsrWrite(long(r.csr.bits.addr).toInt, long(r.csr.bits.wdata))),
+      uop =
+        r.uop.map(u => (long(u.index).toInt, long(u.count).toInt)).collect { case (i, n) if n != 0 => Uop(i + 1, n) }
     )
   }
 

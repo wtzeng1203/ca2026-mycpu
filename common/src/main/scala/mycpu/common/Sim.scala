@@ -101,8 +101,11 @@ object MemMap {
   *     golden model takes it as the pending interrupts and decides by itself whether one is taken.
   * Values that the ISA does not determine (counter reads, MMIO read data) are what the hardware
   * saw; the golden model takes them from this record instead of predicting them (INF-10).
+  *
+  * With `hasUop` (a core with Zcmp) the record also has `uop`, which says which micro-operation of a
+  * `cm.*` instruction it is (docs/rvc/rules.md, L1 to L7).
   */
-class TrapRetire extends Bundle {
+class TrapRetire(val hasUop: Boolean = false) extends Bundle {
   val pc      = UInt(32.W)
   val inst    = UInt(32.W)
   val nextPc  = UInt(32.W)
@@ -123,6 +126,16 @@ class TrapRetire extends Bundle {
     val wdata = UInt(32.W)
   })
   val mip = UInt(32.W)
+  val uop = Option.when(hasUop)(new UopRecord)
+}
+
+/** Which micro-operation a record is: number `index` (from 0) of `count`, and whether it is the last
+  * one. All of it is 0 in the record of any other instruction, of a trap and of an interrupt.
+  */
+class UopRecord extends Bundle {
+  val index = UInt(4.W) // 0 to 15
+  val count = UInt(5.W) // 1 to 16
+  val last  = Bool()
 }
 
 /** The video signals of the VGA (`mycpu.soc.Vga`, T5-06), as a monitor or the Verilator harness
@@ -153,7 +166,7 @@ class VgaIO extends Bundle {
 /** The ports of every Verilator top (`SimTop`), which `sim/main.cpp` drives:
   *   - `load`: the harness writes the program's `PT_LOAD` segments, one word per cycle, while it
   *     holds reset (no `$readmemh`: Chisel's memory randomization could overwrite what it loads).
-  *   - `retire`: the retire port, written to `+retire-log`.
+  *   - `retire`: the retire port, written to `+retire-log`; with `hasUop` its records have `uop`.
   *   - `halted`: the core halted (T1/T2 halt causes); the harness then exits with 64 + cause.
   *   - `exit`, `putc`, `mark`: SimCtrl events (a write to EXIT, PUTC, MARK).
   *   - `uartTxd`, `uartRxd`: the UART's serial pins (idle high); the harness decodes and drives
@@ -174,9 +187,13 @@ class VgaIO extends Bundle {
   *     `obsGroups` declares and nothing else; the harness records them with `+obs-trace`. A top
   *     that declares no group has no such port.
   */
-class SimIO(val obsGroups: ObsGroups = ObsGroups.none, val hasPhone: Boolean = false) extends Bundle {
+class SimIO(
+    val obsGroups: ObsGroups = ObsGroups.none,
+    val hasPhone: Boolean = false,
+    val hasUop: Boolean = false
+) extends Bundle {
   val load        = Input(Valid(new riscv.LoadPort))
-  val retire      = Output(Valid(new TrapRetire))
+  val retire      = Output(Valid(new TrapRetire(hasUop)))
   val halted      = Output(Bool())
   val exit        = Output(Valid(UInt(8.W)))
   val putc        = Output(Valid(UInt(8.W)))
@@ -203,7 +220,12 @@ abstract class SimTop extends Module {
   def obsGroups: ObsGroups = ObsGroups.none
   def hasPhone: Boolean    = false
 
-  val io = IO(new SimIO(obsGroups, hasPhone))
+  /** Whether the core retires micro-operations (Zcmp). As `obsGroups`, it is read before the
+    * subclass's body runs.
+    */
+  def hasUop: Boolean = false
+
+  val io = IO(new SimIO(obsGroups, hasPhone, hasUop))
 
   // The default, for a top that does not drive it: the harness is never held back. A top's own
   // connection comes later in the module body and replaces this one (last connect).

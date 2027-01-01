@@ -161,17 +161,23 @@ def cycle_record(cycle, flat):
             r["trap"] = {"cause": retire["trap.cause"], "tval": retire["trap.tval"]}
         r["halt"] = retire["halt"]
         r["mip"] = retire["mip"]
+        if retire.get("uop.count"):  # only a core with Zcmp has the fields; 0: no micro-operation
+            k, n = retire["uop.index"] + 1, retire["uop.count"]
+            if retire["uop.last"] != (k == n):
+                raise ObsError(f"cycle {cycle}: micro-operation {k}/{n} has last={retire['uop.last']}")
+            r["uop"] = {"k": k, "n": n}
         record["retire"] = r
     return record
 
 
 # ---------------------------------------------------------------------------
-# The retire log (version 2, sim/main.cpp; mycpu.common.RetireLog reads it too)
+# The retire log (version 3, sim/main.cpp; mycpu.common.RetireLog reads it too)
 
 _RECORD = re.compile(
     r"pc=[0-9a-f]{8} inst=[0-9a-f]{8} next=[0-9a-f]{8} rd=\d{1,2} val=[0-9a-f]{8} "
     r"mem=(-|[rw]:[0-9a-f]{8}:[124]:[0-9a-f]{8}) csr=(-|[0-9a-f]{3}:[0-9a-f]{8}) "
     r"trap=(-|[0-9a-f]{8}:[0-9a-f]{8}) halt=\d{1,9} mip=(-|[0-9a-f]{8})"
+    r"( uop=([1-9]|1[0-6])/([1-9]|1[0-6]))?"
 )
 _IDLE = re.compile(r"idle ([1-9]\d{0,17})")
 _MARK = re.compile(r"mark cycle=(\d{1,18}) instret=(\d{1,18})")
@@ -219,7 +225,9 @@ def read_retire_log(path, first, count, stores=None):
                     _, addr, size, data = m.group(1).split(":")
                     if stores[0] <= int(addr, 16) < stores[1]:
                         stores[2].append([cycle, int(line[3:11], 16), int(addr, 16), int(size), int(data, 16)])
-                instret += b" trap=- " in raw
+                # of the micro-operations k/n of an instruction, the last one counts
+                k, _, n = raw.rstrip(b"\n").partition(b" uop=")[2].partition(b"/")
+                instret += b" trap=- " in raw and k == n
                 cycle += 1
                 continue
             line = raw.rstrip(b"\n").decode("ascii", "replace")
@@ -251,8 +259,9 @@ def retire_line(r):
     csr = f"{r['csr']['addr']:03x}:{r['csr']['wdata']:08x}" if "csr" in r else "-"
     trap = f"{r['trap']['cause']:08x}:{r['trap']['tval']:08x}" if "trap" in r else "-"
     mip = f"{r['mip']:08x}" if r["mip"] else "-"
+    uop = f" uop={r['uop']['k']}/{r['uop']['n']}" if "uop" in r else ""
     return (f"pc={r['pc']:08x} inst={r['inst']:08x} next={r['next']:08x} rd={r['rd']} "
-            f"val={r['val']:08x} mem={mem} csr={csr} trap={trap} halt={r['halt']} mip={mip}")
+            f"val={r['val']:08x} mem={mem} csr={csr} trap={trap} halt={r['halt']} mip={mip}{uop}")
 
 
 def compare_retire(cycles, log_records, what, whole=True):

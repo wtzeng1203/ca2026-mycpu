@@ -40,7 +40,8 @@
 // after the device took it (the SoC of T5), SimCtrl sees the write before the
 // core commits the store. `cycles=<n>` counts the cycles after reset up to and
 // including the one in which the run ended; `instret=<n>` counts the retire
-// records without `trap` up to and including that cycle.
+// records without `trap` up to and including that cycle, and of the
+// micro-operations of one instruction only the last.
 //
 // After the run ends (EXIT or a halt) the model keeps running until the UART
 // line has been idle, with no frame in progress, for longer than it is between
@@ -48,16 +49,18 @@
 // transmitter could have drained, so that bytes sent just before EXIT still
 // reach stdout. Events of those cycles other than UART output are ignored.
 //
-// +retire-log=<file> writes the retire log (version 2), which
+// +retire-log=<file> writes the retire log (version 3), which
 // mycpu.common.RetireLog reads back. It has four kinds of lines; numbers are
 // lowercase hexadecimal without 0x of the width given, or decimal:
 //
 //   pc=<8> inst=<8> next=<8> rd=<decimal> val=<8> mem=<m> csr=<c> trap=<t>
-//   halt=<decimal> mip=<i>
+//   halt=<decimal> mip=<i>[ uop=<k>/<n>]
 //       One retire record (a single line), in a cycle of its own. <m> is "-"
 //       or "r:<addr 8>:<bytes decimal>:<data 8>" ("w:" for a store), <c> "-"
 //       or "<addr 3>:<wdata 8>", <t> "-" or "<cause 8>:<tval 8>", <i> "-" for
-//       a mip of 0 or "<mip 8>".
+//       a mip of 0 or "<mip 8>". uop is there only in the record of a
+//       micro-operation: number k, from 1, of the n of its cm.* instruction
+//       (docs/rvc/rules.md). Version 2 is the same without it.
 //   idle <decimal>
 //       That many consecutive cycles, at least one, without a record.
 //   mark cycle=<decimal> instret=<decimal>
@@ -85,7 +88,7 @@
 // times have the same record lines: `grep ^pc=` of each and diff. mip is
 // printed as "-" when it is 0, as the other fields that only some records have,
 // so a core without interrupts (T1, T2) prints one constant column, and every
-// record has the same ten fields.
+// record has the same ten fields, with uop as the eleventh.
 //
 // +uart-log=<file> writes the bytes decoded from io_uartTxd, and nothing else,
 // to <file>. stdout has them too, mixed with the bytes of SimCtrl PUTC in the
@@ -822,7 +825,13 @@ void Harness::retire()
         return;
     }
     const bool trap = top_->io_retire_bits_trap;
-    if (!trap)
+#if SIM_HAS_UOP
+    const unsigned uops = top_->io_retire_bits_uop_count;  // 0: no uop
+    const bool last = uops == 0 || top_->io_retire_bits_uop_last;
+#else
+    const bool last = true;
+#endif
+    if (!trap && last)
         instret_++;
     // a store that writes EXIT: a whole word (SimCtrl ignores narrower ones)
     if (!trap && top_->io_retire_bits_mem_valid &&
@@ -842,6 +851,7 @@ void Harness::retire()
     char csr[24] = "-";
     char trp[24] = "-";
     char mip[12] = "-";
+    char uop[16] = "";
     if (top_->io_retire_bits_mem_valid)
         std::snprintf(
             mem, sizeof(mem), "%c:%08x:%u:%08x",
@@ -858,13 +868,18 @@ void Harness::retire()
                       top_->io_retire_bits_tval);
     if (top_->io_retire_bits_mip != 0)
         std::snprintf(mip, sizeof(mip), "%08x", top_->io_retire_bits_mip);
+#if SIM_HAS_UOP
+    if (uops != 0)
+        std::snprintf(uop, sizeof(uop), " uop=%u/%u",
+                      top_->io_retire_bits_uop_index + 1u, uops);
+#endif
     std::fprintf(log_,
                  "pc=%08x inst=%08x next=%08x rd=%u val=%08x mem=%s csr=%s "
-                 "trap=%s halt=%u mip=%s\n",
+                 "trap=%s halt=%u mip=%s%s\n",
                  top_->io_retire_bits_pc, top_->io_retire_bits_inst,
                  top_->io_retire_bits_nextPc,
                  static_cast<unsigned>(top_->io_retire_bits_rd),
-                 top_->io_retire_bits_rdValue, mem, csr, trp, halt, mip);
+                 top_->io_retire_bits_rdValue, mem, csr, trp, halt, mip, uop);
 }
 
 void Harness::feed_uart()

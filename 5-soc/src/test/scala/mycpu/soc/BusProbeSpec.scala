@@ -58,7 +58,7 @@ class BusRefSoc(config: SocConfig) extends Soc(config) {
 class BusProbeSpec extends AnyFlatSpec with ChiselSim {
   import BusProbeSpec._
 
-  private def base = SocConfig(T5.bootRom, PipelineConfig(Variant.Forward))
+  private def base = SocConfig(T5.bootRom, PipelineConfig(Variant.Forward, cext = T5.cext))
 
   "The bus probes of T5" should "show the AW, W and B transfers of stores and the AR and R transfers of loads" in {
     simulate(new BusRefSoc(base))(c => check(c, waits = 0))

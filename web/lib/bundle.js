@@ -247,7 +247,7 @@ export function checkManifest(manifest, schema, { expectTask = null, knownTasks 
 /**
  * The check of one record against the manifest's groups and the schema's widths, prepared once
  * per bundle: every field with its path, its width, and, for the optional parts of a retire
- * record (mem, csr, trap, absent where the log prints `-`), the path of the part.
+ * record (mem, csr, trap and uop, absent where the log has none), the path of the part.
  */
 function recordChecker(groups, schema) {
   const listed = new Set(groups);

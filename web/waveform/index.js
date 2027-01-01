@@ -513,6 +513,7 @@ class WaveformView {
     if (r) {
       rows.push(['pc', hex(r.pc)], ['inst', hex(r.inst)], ['next', hex(r.next)], ['rd', String(r.rd)], ['val', hex(r.val)]);
       if (r.mem) rows.push(['mem', `${r.mem.write ? 'write' : 'read'} ${r.mem.bytes} bytes at ${hex(r.mem.addr)}: ${hex(r.mem.data)}`]);
+      if (r.uop) rows.push(['uop', `${r.uop.k}/${r.uop.n}`]);
     }
     setChildren(this.retirePanel, el('h3', {}, `Retire record of cycle ${a}`),
       r ? el('table', { class: 'wf-retire-table' }, rows.map(([k, v]) => el('tr', {}, el('th', {}, k),

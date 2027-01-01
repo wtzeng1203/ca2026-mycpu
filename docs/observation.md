@@ -135,11 +135,16 @@ The divider's ports (`Divider.io`).
 ### `retire` (every task)
 
 The retire record of the cycle. Its fields and values are those of a record line of the retire
-log (version 2, `sim/main.cpp`): `pc`, `inst`, `next`, `rd` (5 bits), `val`, `halt` (3 bits,
+log (version 3, `sim/main.cpp`): `pc`, `inst`, `next`, `rd` (5 bits), `val`, `halt` (3 bits,
 `riscv.HaltCause`), `mip`. It also has `mem` {`write`, `addr`, `bytes` ∈ {1, 2, 4}, `data`},
 `csr` {`addr` (12 bits), `wdata`} and `trap` {`cause`, `tval`}, each absent where the log prints
 `-`. A `mip` of 0 is printed as `-` in the log and is 0 here. `scripts/obslib.py` (`retire_line`)
 turns the object back into the log's line.
+
+`uop` {`k`, `n`} (1.3) is there only where the log has `uop=<k>/<n>`: the record is of micro-operation
+`k`, from 1, of the `n` of a `cm.*` instruction, which a core with `CEXT=zcmp` has. The trace of such a
+core holds the fields of the hardware: `retire.uop.index` (`k` - 1), `retire.uop.count` (0 in any
+other record) and `retire.uop.last`.
 
 ### Which top drives which group
 
@@ -244,6 +249,10 @@ and where the core gave a field no signal of its own (`pipe.forwardA`, `forwardB
 
 **1.2** added the optional `stamp` of the manifest (below). Bundles of 1.0 and 1.1 stay valid, and
 the harness writes 1.2 in the trace header from then on.
+
+**1.3** added the optional `uop` of a retire record, with version 3 of the retire log
+(`docs/rvc/rules.md`). Bundles of 1.0 to 1.2 stay valid, and the harness writes 1.3 in the trace
+header from then on, also for a core without `uop`.
 
 ## Trace file (`+obs-trace`)
 

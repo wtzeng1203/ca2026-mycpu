@@ -23,7 +23,8 @@ object RetireLogSpec {
     val trap = r.trap.fold("-")(t => f"${t.cause}%08x:${t.tval}%08x")
     val halt = r.halt.fold(0)(halts.indexOf(_) + 1)
     f"pc=${r.pc}%08x inst=${r.inst}%08x next=${r.nextPc}%08x rd=${r.rd} val=${r.rdValue}%08x mem=$mem csr=$csr " +
-      s"trap=$trap halt=$halt mip=${if (mip == 0) "-" else f"$mip%08x"}"
+      s"trap=$trap halt=$halt mip=${if (mip == 0) "-" else f"$mip%08x"}" +
+      r.uop.fold("")(u => s" uop=$u")
   }
 
   /** The log of `image` on a perfect core, which retires what the model of `newModel` retires and
@@ -65,7 +66,7 @@ object RetireLogSpec {
     var cycles, instret = 0L
     log.map { text =>
       RetireLog.parse(text) match {
-        case RetireLog.Record(r, _) => cycles += 1; if (r.trap.isEmpty) instret += 1; text
+        case RetireLog.Record(r, _) => cycles += 1; if (r.trap.isEmpty && r.uop.forall(_.last)) instret += 1; text
         case RetireLog.Idle(n)      => cycles += n; text
         case _: RetireLog.Mark      => s"mark cycle=$cycles instret=$instret"
         case _: RetireLog.End       => s"end cycles=$cycles instret=$instret ${text.split(' ').last}"
@@ -314,7 +315,7 @@ class RetireLogSpec extends AnyFlatSpec {
     import counting.{at, log, wrong}
     val mark = at("mark ")
     assert(log(mark) == s"mark cycle=$mark instret=$mark")
-    def follows(n: Int) = s"follows $n cycles and $n records that are no trap"
+    def follows(n: Int) = s"follows $n cycles and $n instructions"
     wrong(log.updated(mark, s"mark cycle=${mark + 1} instret=$mark"))(s"`mark cycle=${mark + 1}", follows(mark))
     wrong(log.updated(mark, s"mark cycle=${mark - 1} instret=$mark"))(follows(mark))
     wrong(log.updated(mark, s"mark cycle=$mark instret=${mark - 1}"))(follows(mark))

@@ -241,7 +241,14 @@ object ObsFields {
       "trap.tval"  -> (b.tval, "retire_bits_tval"),
       "halt"       -> (b.halt, "retire_bits_halt"),
       "mip"        -> (b.mip, "retire_bits_mip")
-    ).map { case (n, (d, port)) => Field(s"retire.$n", d.getWidth, port) }
-    probe ++ retire
+    ) ++ b.uop.toSeq.flatMap { u =>
+      Seq(
+        "uop.index" -> (u.index, "retire_bits_uop_index"),
+        "uop.count" -> (u.count, "retire_bits_uop_count"),
+        "uop.last"  -> (u.last, "retire_bits_uop_last")
+      )
+    }
+    val retireFields = retire.map { case (n, (d, port)) => Field(s"retire.$n", d.getWidth, port) }
+    probe ++ retireFields
   }
 }

@@ -32,7 +32,7 @@ def run(*args):
 
 
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
-from obslib import ObsError, Schema  # noqa: E402
+from obslib import ObsError, Schema, cycle_record, read_retire_log, retire_line  # noqa: E402
 from obslib import sha256_file as sha  # noqa: E402
 
 
@@ -212,6 +212,7 @@ class Cases:
         self.expect("schema keyword not implemented", run(VALIDATE, "--schema", schema,
                                                           self.file(self.a, "bundle"), a_log), "not implemented")
         self.schema_semantics()
+        self.uop()
         self.expect("bundle A still validates", run(VALIDATE, self.file(self.a, "bundle"), a_log), None)
         return self.failed
 
@@ -286,7 +287,57 @@ def stores_cases(self):
         self.expect(f"{name}, without the log", run(VALIDATE, "--no-retire-log", bundle), says)
 
 
+def uop_cases(self):
+    """uop (schema 1.3), on a made-up run of cm.push {ra, s0-s1}, -16 and one more instruction,
+    as no run of `make check-obs` has a cm.* instruction."""
+    push = [{"next": 0x8000043C, "mem.valid": 1, "mem.addr": 0x800014BC - 4 * i} for i in range(3)]
+    push.append({"next": 0x8000043E, "rd": 2, "val": 0x800014B0})
+    names = ("mem.valid", "mem.addr", "mem.data", "csr.valid", "trap.valid", "halt", "mip", "rd", "val",
+             "uop.index", "uop.count", "uop.last")
+    flat = [dict.fromkeys(names, 0) | {"valid": 1, "pc": 0x8000043C, "inst": 0xB862, "mem.write": 1, "mem.bytes": 4}
+            | fields | {"uop.index": i, "uop.count": 4, "uop.last": int(i == 3)} for i, fields in enumerate(push)]
+    flat.append(dict.fromkeys(names, 0) | {"valid": 1, "pc": 0x8000043E, "inst": 1, "next": 0x80000440})
+    rest = "rd=0 val=00000000 mem=w:{}:4:00000000 csr=- trap=- halt=0 mip=- uop={}/4"
+    want = [f"pc=8000043c inst=0000b862 next=8000043c {rest.format(addr, k)}"
+            for k, addr in ((1, "800014bc"), (2, "800014b8"), (3, "800014b4"))]
+    want.append("pc=8000043c inst=0000b862 next=8000043e rd=2 val=800014b0 mem=- csr=- trap=- halt=0 mip=- uop=4/4")
+    want.append("pc=8000043e inst=00000001 next=80000440 rd=0 val=00000000 mem=- csr=- trap=- halt=0 mip=-")
+
+    def record(fields):
+        return cycle_record(0, {"retire." + k: v for k, v in fields.items()})["retire"]
+
+    def log(instret, lines=tuple(want)):
+        path = os.path.join(self.tmp, "uop.log")
+        with open(path, "w") as f:
+            f.write("\n".join([*lines, f"end cycles=5 instret={instret} exit=0"]) + "\n")
+        return read_retire_log(path, 0, 5)[0]
+
+    def refused(call, *args):
+        try:
+            call(*args)
+        except ObsError:
+            return True
+        return False
+
+    schema = Schema(SCHEMA)
+    records = [record(f) for f in flat]
+    checks = [
+        ("the lines are those of the log", [retire_line(r) for r in records] == want),
+        ("the log counts the instruction once", list(log(2).values()) == want),
+        ("a log that counts micro-operations is refused", refused(log, 5)),
+        ("uop=5/17 is refused", refused(log, 2, [want[0].replace("1/4", "5/17"), *want[1:]])),
+        ("the schema takes the records", not any(refused(schema.validate, r, "#/$defs/retire") for r in records)),
+        ("the schema refuses number 0", refused(schema.validate, records[0] | {"uop": {"k": 0, "n": 4}},
+                                                "#/$defs/retire")),
+        ("last on number 1 of 4 is refused", refused(record, flat[0] | {"uop.last": 1})),
+    ]
+    for name, ok in checks:
+        print(f"{'PASS' if ok else 'FAIL'} obs-tests uop: {name}")
+        self.failed += not ok
+
+
 Cases.stores = stores_cases
+Cases.uop = uop_cases
 
 
 def main():

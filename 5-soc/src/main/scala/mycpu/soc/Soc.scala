@@ -108,6 +108,7 @@ object SocConfig {
   */
 class Soc(val config: SocConfig) extends SimTop {
   override def hasPhone: Boolean = true
+  override def hasUop: Boolean   = config.core.cext.zcmp
 
   /** The default system with the boot ROM of the build directory (`mycpu.common.TopGen` needs a
     * constructor without arguments).

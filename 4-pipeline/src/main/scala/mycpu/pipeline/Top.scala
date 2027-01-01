@@ -47,6 +47,7 @@ class Top(
 
   override def obsGroups: ObsGroups =
     if (obs) ObsGroups(csr = true, pipe = true, uart = true) else ObsGroups.none
+  override def hasUop: Boolean = config.cext.zcmp
 
   val cpu     = Module(new CPU(ramBase, config, csrFile, flushUnit))
   val ram     = Module(new riscv.Ram(ramBytes / 4, ramBase))

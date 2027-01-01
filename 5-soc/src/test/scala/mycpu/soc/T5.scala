@@ -36,6 +36,11 @@ class VgaDeviceModel(base: Long = MemMap.vgaBase) extends ModelDevice(base, MemM
 /** What the T5 specs share: the SoC, its golden model and the programs. */
 object T5 {
 
+  /** The compressed extensions of the SoC and of its model: `-Dmycpu.t5.cext=<name>`, which
+    * `make test CEXT=<name>` gives.
+    */
+  val cext: Cext = Cext(sys.props.getOrElse("mycpu.t5.cext", Cext.Off.name))
+
   /** The boot ROM image of the build directory (`make -C software boot`, which `make -C 5-soc
     * test` runs first).
     */
@@ -50,19 +55,26 @@ object T5 {
       ramWait: WaitStates = WaitStates.Fixed(0),
       ramBytes: Int = MemMap.ramBytes,
       mutant: Option[String] = None
-  ): Soc = new Soc(
-    SocConfig(bootRom, PipelineConfig(variant), ramBytes = ramBytes, syncRead = syncRead, ramWait = ramWait)
-      .withMutant(mutant)
-  )
+  ): Soc = {
+    val core = PipelineConfig(variant, cext = cext)
+    new Soc(
+      SocConfig(bootRom, core, ramBytes = ramBytes, syncRead = syncRead, ramWait = ramWait).withMutant(mutant)
+    )
+  }
 
-  /** The golden model of the SoC: T3's ISA and devices (the CLINT with `tickDivisor`), the VGA,
-    * and the boot ROM `rom`, where the model starts.
+  /** The golden model of the SoC: T3's ISA with the compressed extensions `cext`, its
+    * devices (the CLINT with `tickDivisor`), the VGA, and the boot ROM `rom`, where the model starts.
     */
-  def model(tickDivisor: Int = 1, rom: Seq[Long] = bootRom, ramBytes: Int = MemMap.ramBytes): IssSample => Iss = {
+  def model(
+      tickDivisor: Int = 1,
+      rom: Seq[Long] = bootRom,
+      ramBytes: Int = MemMap.ramBytes,
+      cext: Cext = T5.cext
+  ): IssSample => Iss = {
     val image = IssRom(MemMap.bootRomBase, MemMap.bootRomSize, rom.toIndexedSeq)
     sample =>
       new Iss(
-        IssCsr.T3,
+        IssCsr.T3.copy(cext = cext),
         MemMap.ramBase,
         ramBytes,
         IssCsr.devices(tickDivisor) :+ new VgaDeviceModel(),
@@ -94,18 +106,22 @@ object T5 {
 /** `mycpu.common.RetireLogCheck` for the SoC: compares `+retire-log`s of a T5 Verilator model,
   * from the boot ROM on, with [[T5.model]] (`make cosim-programs`). `--tick=<n>` gives the CLINT's
   * tick divisor of the model, `--boot=<file>` the boot ROM image (default `Soc.defaultBootRom`),
-  * `--ram=<bytes>` the size of its RAM (default `MemMap.ramBytes`).
+  * `--ram=<bytes>` the size of its RAM (default `MemMap.ramBytes`), and
+  * `--cext=<none|c|zcb|zcmp>` its compressed extensions.
   */
 object RetireLogCheck {
 
-  /** Arguments: `[--tick=<n>] [--boot=<file>] [--ram=<bytes>] [--stalls] (<elf> <retire log>)...`. */
+  /** Arguments: `[--tick=<n>] [--boot=<file>] [--ram=<bytes>] [--cext=<name>] [--stalls] (<elf>
+    * <retire log>)...`.
+    */
   def main(args: Array[String]): Unit = {
-    val names                = Seq("tick", "boot", "ram")
+    val names                = Seq("tick", "boot", "ram", "cext")
     def option(name: String) = args.filter(_.startsWith(s"--$name=")).lastOption.map(_.stripPrefix(s"--$name="))
     val divisor              = option("tick").map(_.toInt).getOrElse(1)
     val rom  = Soc.readBootRom(option("boot").map(java.nio.file.Paths.get(_)).getOrElse(Soc.defaultBootRom))
     val ram  = option("ram").map(Integer.decode(_).toInt).getOrElse(MemMap.ramBytes)
+    val cext = option("cext").map(Cext(_)).getOrElse(Cext.Off)
     val rest = args.filterNot(a => names.exists(n => a.startsWith(s"--$n=")))
-    mycpu.common.RetireLogCheck.run(rest, T5.model(divisor, rom, ram), ram)
+    mycpu.common.RetireLogCheck.run(rest, T5.model(divisor, rom, ram, cext), ram)
   }
 }

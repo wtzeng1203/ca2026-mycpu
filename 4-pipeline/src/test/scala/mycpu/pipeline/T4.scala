@@ -61,24 +61,30 @@ object T4 {
   /** The three variants, in the order of `Variant.all`. */
   val variants: Seq[Variant] = Variant.all
 
+  /** The compressed extensions of the systems and of their model: `-Dmycpu.t4.cext=<name>`, which
+    * `make test CEXT=<name>` gives.
+    */
+  val cext: Cext = Cext(sys.props.getOrElse("mycpu.t4.cext", Cext.Off.name))
+
   /** The system of `variant`, with wait states and a mutant if given. */
   def top(
       variant: Variant,
       iWait: WaitSpec = WaitSpec.none,
       dWait: WaitSpec = WaitSpec.none,
       mutant: Option[String] = None
-  ): Top = new Top(config = PipelineConfig(variant, mutant = mutant), iWait = iWait, dWait = dWait)
+  ): Top = new Top(config = PipelineConfig(variant, mutant = mutant, cext = cext), iWait = iWait, dWait = dWait)
 
-  /** The golden model of every T4 system: T3's (the same ISA and devices). */
-  val model: IssSample => Iss = T3.defaultModel
+  /** The golden model of every T4 system: T3's (the same ISA and devices), with `cext`. */
+  val model: IssSample => Iss = T3.model(cext = cext)
 
   /** `source` assembled at the reset vector. */
   def asm(source: String): MemImage = T3.asm(source)
 
-  /** `T3.check` and `T3.run` (a program in T3's frame: its handler records `mcause`, `mepc` and
-    * `mtval` in `s1` to `s3` and counts traps in `s4`) work on every T4 system.
+  /** `T3.run` with T4's model: a program in T3's frame (its handler records `mcause`, `mepc` and
+    * `mtval` in `s1` to `s3` and counts traps in `s4`).
     */
-  def run(c: SimTop, source: String, exit: Int = 0): CoSimResult = T3.run(c, source, exit = exit)
+  def run(c: SimTop, source: String, exit: Int = 0): CoSimResult =
+    T3.check(c, asm(T3.frame(source)), exit, newModel = model)
 
   /** The random programs of VER-05 with M and CSR instructions, assembled once for every spec. */
   private val randomImages                = scala.collection.concurrent.TrieMap.empty[Long, MemImage]

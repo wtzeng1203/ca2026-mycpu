@@ -34,7 +34,8 @@ object Ending {
 
 /** The `end` line of a `+retire-log`:
   *   - `cycles`, `instret`: the harness's counts, from the first cycle after reset up to and
-  *     including the last one of the run (`instret` counts the records that are no trap);
+  *     including the last one of the run (`instret` counts instructions: the records that are no
+  *     trap and no micro-operation before the last one);
   *   - `ending`: what happened in cycle `cycles`, or why the harness stopped after it.
   */
 case class RunEnd(cycles: Long, instret: Long, ending: Ending) {
@@ -54,7 +55,7 @@ case class RunEnd(cycles: Long, instret: Long, ending: Ending) {
   }
 }
 
-/** The `+retire-log` of the Verilator harness (version 2; `sim/main.cpp` defines the format) as
+/** The `+retire-log` of the Verilator harness (version 3; `sim/main.cpp` defines the format) as
   * the stream of cycles that `CoSim2.replay` compares with the golden model. The model runs
   * millions of instructions per second, so whole C programs are compared this way, where
   * ChiselSim compares a few thousand records per second.
@@ -65,11 +66,17 @@ case class RunEnd(cycles: Long, instret: Long, ending: Ending) {
   * `idle <n>` line (n cycles without a record), so the log of a core that stalls replays as
   * exactly as that of a core that retires in every cycle. The counts that the harness prints are
   * redundant with that, and `cycles` checks each of them as it reads the log:
-  *   - at a `mark cycle=<c> instret=<n>` line, the cycles so far must be `c` and the records that
-  *     are no trap `n`;
+  *   - at a `mark cycle=<c> instret=<n>` line, the cycles so far must be `c` and the instructions
+  *     `n`;
   *   - at the `end` line, the same for its counts, and a halt must name the cause of the last
   *     record that had one;
   *   - the `end` line must be there, and be the last line: a log without it was cut off.
+  *
+  * Version 3 adds `uop=<k>/<n>` at the end of a record: micro-operation k of the n of one `cm.*`
+  * instruction (docs/rvc/rules.md, L1 to L8). Version 2 has no such field, and is read as before.
+  * Only the last micro-operation counts in `instret`. The micro-operations of an instruction must
+  * come in order, with nothing but idle cycles between them, and end with the last one or with an
+  * exception of the same instruction. Only a run that the harness stopped may end before that.
   *
   * A log that fails a check, or has a line that the harness does not write, is refused
   * ([[RetireLogException]]).
@@ -90,7 +97,7 @@ object RetireLog {
 
   // a count has at most 18 digits, so one that matches is a Long
   private val record =
-    """pc=(\p{XDigit}{8}) inst=(\p{XDigit}{8}) next=(\p{XDigit}{8}) rd=(\d{1,9}) val=(\p{XDigit}{8}) mem=(\S+) csr=(\S+) trap=(\S+) halt=(\d{1,9}) mip=(\S+)""".r
+    """pc=(\p{XDigit}{8}) inst=(\p{XDigit}{8}) next=(\p{XDigit}{8}) rd=(\d{1,9}) val=(\p{XDigit}{8}) mem=(\S+) csr=(\S+) trap=(\S+) halt=(\d{1,9}) mip=(\S+)(?: uop=(\S+))?""".r
   private val idle   = """idle (\d{1,18})""".r
   private val mark   = """mark cycle=(\d{1,18}) instret=(\d{1,18})""".r
   private val end    = """end cycles=(\d{1,18}) instret=(\d{1,18}) (exit|halt|stop)=(\S+)""".r
@@ -99,6 +106,10 @@ object RetireLog {
   private val trap   = """(\p{XDigit}{8}):(\p{XDigit}{8})""".r
   private val word   = """(\p{XDigit}{8})""".r
   private val number = """(\d{1,9})""".r
+  private val part   = """([1-9]\d?)/([1-9]\d?)""".r
+
+  /** The most micro-operations of one instruction: cm.popretz of 13 registers. */
+  private val maxUops = 16
 
   private def hex(s: String): Long = java.lang.Long.parseLong(s, 16)
 
@@ -114,9 +125,14 @@ object RetireLog {
       try CoSim2.haltOf(BigInt(number))
       catch { case e: IllegalStateException => bad(e.getMessage) }
     line match {
-      case record(pc, inst, next, rd, value, m, c, t, cause, pending) =>
+      case record(pc, inst, next, rd, value, m, c, t, cause, pending, u) =>
         val reg = rd.toInt
         if (reg > 31) bad("no register x" + rd)
+        val uop = Option(u).map { // null without the field
+          case part(k, n) if k.toInt <= n.toInt && n.toInt <= maxUops => Uop(k.toInt, n.toInt)
+          case _                                                      => bad("bad uop field")
+        }
+        if (uop.isDefined && t != "-") bad("a trap is no micro-operation")
         Record(
           IssRetire(
             hex(pc),
@@ -129,7 +145,8 @@ object RetireLog {
             },
             halt = halt(cause),
             trap = field("trap", t) { case trap(cause, tval) => Trap(hex(cause), hex(tval)) },
-            csr = field("csr", c) { case csr(addr, wdata) => CsrWrite(hex(addr).toInt, hex(wdata)) }
+            csr = field("csr", c) { case csr(addr, wdata) => CsrWrite(hex(addr).toInt, hex(wdata)) },
+            uop = uop
           ),
           // a mip of 0 is "-", and only that: the same record is the same line in every log
           mip = field("mip", pending) { case word(bits) if hex(bits) != 0 => hex(bits) }.getOrElse(0)
@@ -150,10 +167,11 @@ object RetireLog {
 
   /** The cycles of a log, as [[cycles]] gives them, and how the run ended, once they are read. */
   final class Cycles private[RetireLog] (lines: Iterator[String]) extends Iterator[CoSimCycle] {
-    private var cycle, instret       = 0L                   // the cycles so far, and the records that are no trap
-    private var idle                 = 0L                   // cycles of the last `idle` line still to give
-    private var halt                 = Option.empty[Halt]   // of the last record that had one
-    private var ended                = Option.empty[RunEnd] // the `end` line
+    private var cycle, instret       = 0L                        // the cycles and the instructions so far
+    private var idle                 = 0L                        // cycles of the last `idle` line still to give
+    private var halt                 = Option.empty[Halt]        // of the last record that had one
+    private var ended                = Option.empty[RunEnd]      // the `end` line
+    private var open                 = Option.empty[(Long, Uop)] // pc and the last record of an unfinished sequence
     private def refuse(what: String) = throw new RetireLogException(what)
 
     /** The `end` line; None until the cycles have been read to the last one. */
@@ -161,7 +179,22 @@ object RetireLog {
 
     private def counts(line: String, cycles: Long, records: Long): Unit =
       if (cycles != cycle || records != instret)
-        refuse(s"`$line` follows $cycle cycles and $instret records that are no trap")
+        refuse(s"`$line` follows $cycle cycles and $instret instructions")
+
+    /** Whether `r` may come here: the next micro-operation of the unfinished sequence or its
+      * exception, or without one a first micro-operation or any other record.
+      */
+    private def sequence(line: String, r: IssRetire): Unit = {
+      open match {
+        case Some((pc, u)) =>
+          val next      = r.uop.contains(Uop(u.k + 1, u.n))
+          val exception = r.trap.exists(!_.interrupt)
+          if (r.pc != pc || !(next || exception))
+            refuse(f"micro-operation $u of pc $pc%08x is followed by neither the next one nor its exception: $line")
+        case None => if (r.uop.exists(_.k != 1)) refuse(s"the micro-operations before this one are missing: $line")
+      }
+      open = r.uop.filterNot(_.last).map(r.pc -> _)
+    }
 
     /** The next cycle as the lines give it; None after the `end` line. */
     private def read(): Option[CoSimCycle] = {
@@ -170,7 +203,8 @@ object RetireLog {
         parse(line) match {
           case Record(r, mip) =>
             cycle += 1
-            if (r.trap.isEmpty) instret += 1
+            sequence(line, r)
+            if (r.trap.isEmpty && r.uop.forall(_.last)) instret += 1
             if (r.halt.isDefined) halt = r.halt
             return Some(CoSimCycle(Some(r), mip))
           case Idle(n)    => idle = n
@@ -180,7 +214,9 @@ object RetireLog {
             e.ending match {
               case Ending.Halted(cause) if cause != halt =>
                 refuse(s"`$line`: the last record with a halt cause has ${halt.fold("none")(_.toString)}")
-              case _ =>
+              case _: Ending.Stopped =>
+              case _                 =>
+                for ((pc, u) <- open) refuse(f"`$line`: the program ended after micro-operation $u of pc $pc%08x")
             }
             ended = Some(e)
         }

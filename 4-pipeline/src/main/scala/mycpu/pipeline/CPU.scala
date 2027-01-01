@@ -140,7 +140,7 @@ class CPU(
     val imem   = new riscv.MemPort
     val dmem   = new riscv.MemPort
     val irq    = new InterruptLines
-    val retire = Output(Valid(new TrapRetire))
+    val retire = Output(Valid(new TrapRetire(config.cext.zcmp)))
     val halted = Output(Bool())
   })
 
@@ -573,8 +573,8 @@ class CPU(
   csr.io.events           := classifier.io.events
 
   // ======== the retire record: an instruction that commits, or a trap
-  val record = Wire(new TrapRetire)
-  record                := 0.U.asTypeOf(new TrapRetire)
+  val record = Wire(new TrapRetire(config.cext.zcmp))
+  record                := 0.U.asTypeOf(record)
   record.pc             := oldest_pc
   record.inst           := Mux(take_interrupt, 0.U, mm.inst)
   record.nextPc         := Mux(trap, csr.io.trap.handler_pc, Mux(mm.sys.mret, csr.io.mret.pc, mem_next_pc))

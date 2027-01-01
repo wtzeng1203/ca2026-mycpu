@@ -43,8 +43,9 @@ export function retireLine(r) {
   const csr = r.csr ? `${r.csr.addr.toString(16).padStart(3, "0")}:${hex8(r.csr.wdata)}` : "-";
   const trap = r.trap ? `${hex8(r.trap.cause)}:${hex8(r.trap.tval)}` : "-";
   const mip = r.mip ? hex8(r.mip) : "-";
+  const uop = r.uop ? ` uop=${r.uop.k}/${r.uop.n}` : "";
   return `pc=${hex8(r.pc)} inst=${hex8(r.inst)} next=${hex8(r.next)} rd=${r.rd} val=${hex8(r.val)} ` +
-    `mem=${mem} csr=${csr} trap=${trap} halt=${r.halt} mip=${mip}`;
+    `mem=${mem} csr=${csr} trap=${trap} halt=${r.halt} mip=${mip}${uop}`;
 }
 
 /** {pass, fail}: how many of a bundle's test results (manifest.tests) passed and failed. */
