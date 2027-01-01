@@ -1,0 +1,31 @@
+{
+ "schema": 2,
+ "student": "Q36151320",
+ "email": "a0982121970@gmail.com",
+ "head": "70b36c5c332c4715e523bd82e499fdad3e8d3b2d",
+ "base": "315d1b2bb02df0d2116f394408ed5f15e6e37929",
+ "upstream": "2fa9cfd9968dbf0dc6e327660d382062180373a6",
+ "files": [
+  "5-soc/src/main/scala/mycpu/soc/EmitSynth.scala"
+ ],
+ "change_sha256": "b33d20cb11200a9cb0fdfb022c9d3d17617683c03df2b737cded597a5c0be5ff",
+ "questions": [
+  {
+   "file": "5-soc/src/main/scala/mycpu/soc/EmitSynth.scala",
+   "line": 51,
+   "exercise": null,
+   "quote": "      .parse(args)",
+   "prompt": "Why is it written this way and not in a similar way (another operator, width, condition or order)? What would go wrong with the other one?",
+   "answer": "Using parse(args) extracts the output directory and validates the parameters. Accessing args directly could cause an index error when arguments are missing, instead of letting getOrElse handle invalid input."
+  },
+  {
+   "file": "5-soc/src/main/scala/mycpu/soc/EmitSynth.scala",
+   "line": 26,
+   "exercise": null,
+   "quote": "  val soc = Module(new Soc(config))",
+   "prompt": "Give one input for which this line matters and the value it produces then. Which test or program of the task fails if the line is wrong, and how?",
+   "answer": "With ramBytes set to 65536, this line creates a SoC with 16384 words of RAM. Using the default config instead would create a 4 MiB RAM. No existing test directly checks SynthSoc, but the synthesis flow would show an incorrect memory size that exceeds the available FPGA memory resources."
+  }
+ ],
+ "answered_at": "2027-01-01T14:17:30+0800"
+}
