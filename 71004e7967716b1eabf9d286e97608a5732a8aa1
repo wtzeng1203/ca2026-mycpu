@@ -1,0 +1,33 @@
+{
+ "schema": 2,
+ "student": "Q36151320",
+ "email": "a0982121970@gmail.com",
+ "head": "71004e7967716b1eabf9d286e97608a5732a8aa1",
+ "base": "70b36c5c332c4715e523bd82e499fdad3e8d3b2d",
+ "upstream": "2fa9cfd9968dbf0dc6e327660d382062180373a6",
+ "files": [
+  "4-pipeline/src/main/scala/mycpu/pipeline/CPU.scala",
+  "4-pipeline/src/main/scala/mycpu/pipeline/Top.scala",
+  "5-soc/src/main/scala/mycpu/soc/Soc.scala"
+ ],
+ "change_sha256": "1e85e351aa12a046240990b19f324e8056ece4667d0d35987e9dfa0655acefce",
+ "questions": [
+  {
+   "file": "4-pipeline/src/main/scala/mycpu/pipeline/CPU.scala",
+   "line": 577,
+   "exercise": "4.3",
+   "quote": "  record                := 0.U.asTypeOf(record)",
+   "prompt": "What does this line decide, and in which clock cycle does its value matter? Name a signal that reads it.",
+   "answer": "1. This line sets all fields in record to zero by default. When Zcmp is enabled, the uop fields remain zero if not assigned later.\n2. Its value matters when commit or trap is true, because io.retire.valid is true in that cycle.\n3. io.retire.bits reads the record."
+  },
+  {
+   "file": "4-pipeline/src/main/scala/mycpu/pipeline/CPU.scala",
+   "line": 576,
+   "exercise": "4.3",
+   "quote": "  val record = Wire(new TrapRetire(config.cext.zcmp))",
+   "prompt": "Give one input for which this line matters and the value it produces then. Which test or program of the task fails if the line is wrong, and how?",
+   "answer": "When CEXT is zcmp, config.cext.zcmp is true, so record includes the uop fields.\nIf the parameter is omitted, record and io.retire.bits have different fields.\nThe cosim-programs test with CEXT=zcmp would fail during elaboration because the fields do not match."
+  }
+ ],
+ "answered_at": "2027-01-02T01:49:31+0800"
+}
